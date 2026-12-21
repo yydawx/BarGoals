@@ -16,12 +16,12 @@
 
 <table>
   <tr>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/panel.png" width="320" alt="待办"><br><sub><b>待办</b> · 快速添加 / 完成历史与统计 / AI 规划入口</sub></td>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/focus.png" width="320" alt="专注"><br><sub><b>专注</b> · 实时走秒与今日合计 / 历史记录与统计</sub></td>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/panel-light.png" width="320" alt="待办"><br><sub><b>待办</b> · 快速添加 / 完成历史与统计 / AI 规划入口</sub></td>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/focus-light.png" width="320" alt="专注"><br><sub><b>专注</b> · 实时走秒与今日合计 / 历史记录与统计</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/plan.png" width="320" alt="AI 规划"><br><sub><b>AI 规划今日待办</b> · 空闲小时 + 提示词 → 勾选审核 → 导入</sub></td>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/roadmap.png" width="320" alt="学习路线"><br><sub><b>学习路线</b> · 阶段进度条，展开勾选条目</sub></td>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/plan-light.png" width="320" alt="AI 规划"><br><sub><b>AI 规划今日待办</b> · 空闲小时 + 提示词 → 勾选审核 → 导入</sub></td>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/roadmap-light.png" width="320" alt="学习路线"><br><sub><b>学习路线</b> · 阶段进度条，展开勾选条目</sub></td>
   </tr>
 </table>
 
