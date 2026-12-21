@@ -217,7 +217,11 @@ public struct ContentView: View {
                         TodoRow(
                             todo: todo,
                             carryLabel: carryLabel(for: todo),
-                            rowHeight: LayoutMetrics.todoRowHeight,
+                            rowHeight: TodoRow.height(
+                                for: todo,
+                                carryLabel: carryLabel(for: todo),
+                                base: LayoutMetrics.todoRowHeight
+                            ),
                             onToggle: { store.toggleTodo(id: todo.id) },
                             onDelete: { store.deleteTodo(id: todo.id) }
                         )
@@ -240,7 +244,11 @@ public struct ContentView: View {
                         TodoRow(
                             todo: todo,
                             carryLabel: nil,
-                            rowHeight: LayoutMetrics.doneRowHeight,
+                            rowHeight: TodoRow.height(
+                                for: todo,
+                                carryLabel: nil,
+                                base: LayoutMetrics.doneRowHeight
+                            ),
                             onToggle: { store.toggleTodo(id: todo.id) },
                             onDelete: { store.deleteTodo(id: todo.id) }
                         )
@@ -464,6 +472,7 @@ public struct ContentView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .help(item.title)
                 Text(planMeta(item))
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -1712,10 +1721,16 @@ public struct ContentView: View {
             case .none:
                 height = 12 + 30
                 if !groups.active.isEmpty {
-                    height += 6 + CGFloat(groups.active.count) * LayoutMetrics.todoRowHeight
+                    height += 6
+                    for todo in groups.active {
+                        height += TodoRow.height(for: todo, carryLabel: carryLabel(for: todo), base: LayoutMetrics.todoRowHeight)
+                    }
                 }
                 if !groups.doneToday.isEmpty {
-                    height += 10 + 18 + CGFloat(groups.doneToday.count) * LayoutMetrics.doneRowHeight
+                    height += 10 + 18
+                    for todo in groups.doneToday {
+                        height += TodoRow.height(for: todo, carryLabel: nil, base: LayoutMetrics.doneRowHeight)
+                    }
                 }
                 height += 10 + 16
                 height += 12

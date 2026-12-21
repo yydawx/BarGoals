@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum LayoutMetrics {
@@ -25,6 +26,26 @@ enum LayoutMetrics {
     static let inspectionCardHeight: CGFloat = 66
 }
 
+enum TextMeasure {
+    static func height(_ text: String, font: NSFont, width: CGFloat) -> CGFloat {
+        let rect = (text as NSString).boundingRect(
+            with: CGSize(width: max(1, width), height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        )
+        return ceil(rect.height)
+    }
+
+    static func width(_ text: String, font: NSFont) -> CGFloat {
+        let rect = (text as NSString).boundingRect(
+            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        )
+        return ceil(rect.width)
+    }
+}
+
 struct TodoRow: View {
     let todo: Todo
     let carryLabel: String?
@@ -34,8 +55,22 @@ struct TodoRow: View {
 
     @State private var hovering = false
 
+    private static let titleFont = NSFont.systemFont(ofSize: 13)
+    private static let carryFont = NSFont.systemFont(ofSize: 10)
+    private static let rowContentWidth: CGFloat = LayoutMetrics.width - 16 - 12
+
+    /// 行高：单行用 base；长标题换行后按实测文本高度增长。
+    static func height(for todo: Todo, carryLabel: String?, base: CGFloat) -> CGFloat {
+        var titleWidth = rowContentWidth - 18 - 8 - 16 - 8
+        if let carryLabel, !carryLabel.isEmpty {
+            titleWidth -= TextMeasure.width(carryLabel, font: carryFont) + 8
+        }
+        let textHeight = TextMeasure.height(todo.title, font: titleFont, width: titleWidth)
+        return max(base, textHeight + 12)
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Button(action: onToggle) {
                 Image(systemName: todo.isDone ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
@@ -44,6 +79,7 @@ struct TodoRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.top, 5)
             .help(todo.isDone ? "标为未完成" : "标为已完成")
             .accessibilityLabel(todo.isDone ? "标为未完成" : "标为已完成")
 
@@ -51,8 +87,10 @@ struct TodoRow: View {
                 .font(.system(size: 13))
                 .strikethrough(todo.isDone, color: .secondary)
                 .foregroundStyle(todo.isDone ? Color.secondary : Color.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(.top, 6)
 
             if let carryLabel {
                 Text(carryLabel)
@@ -60,25 +98,24 @@ struct TodoRow: View {
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .fixedSize()
+                    .padding(.top, 8)
             }
 
-            Spacer(minLength: 4)
-
-            if hovering {
-                Button(action: onDelete) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("删除待办")
-                .accessibilityLabel("删除待办")
+            Button(action: onDelete) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("删除待办")
+            .accessibilityLabel("删除待办")
+            .padding(.top, 6)
+            .opacity(hovering ? 1 : 0)
         }
         .padding(.horizontal, 6)
-        .frame(height: rowHeight)
+        .frame(height: rowHeight, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(hovering ? Color.primary.opacity(0.05) : Color.clear)
@@ -106,6 +143,7 @@ struct GoalCard: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .textSelection(.enabled)
+                    .help(goal.title)
                 Spacer(minLength: 4)
                 if let badge {
                     Text(badge.text)
@@ -200,6 +238,7 @@ struct RoadmapStageRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .textSelection(.enabled)
+                    .help(stage.title)
                 Spacer(minLength: 4)
                 Text("\(stage.doneCount)/\(stage.items.count)")
                     .font(.system(size: 10).monospacedDigit())
@@ -237,6 +276,7 @@ struct RoadmapStageRow: View {
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                     .textSelection(.enabled)
+                                    .help(item.title)
                                 Spacer(minLength: 4)
                                 Button {
                                     onBeginEditNote(item)
