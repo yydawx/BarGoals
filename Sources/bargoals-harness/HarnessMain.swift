@@ -15,6 +15,8 @@ struct HarnessMain {
         case "inspect": await runInspect(rest)
         case "import": await runImport(rest)
         case "chat": await runChat(rest)
+        case "ask": await runAsk(rest)
+        case "gen-notes": await runGenNotes(rest)
         case "show-report": showReport()
         case "doctor": await doctor()
         default: printUsage()
@@ -30,6 +32,8 @@ struct HarnessMain {
           bargoals-harness import [--dry-run] [--apply] <文本文件>
                                                          从文字文件（不传则读 stdin）抽取目标/路线图，默认只预览
           bargoals-harness chat <消息>                   基于最近一份巡检报告继续对话
+          bargoals-harness ask <消息>                    单轮询问 AI 助手（不写入对话记录）
+          bargoals-harness gen-notes [--force]           给路线图条目批量生成验收标准备注（跳过已有）
           bargoals-harness show-report                   打印最近一份巡检报告 JSON
           bargoals-harness doctor                        检查配置与连通性
         """)
@@ -176,6 +180,117 @@ struct HarnessMain {
             print("失败：\(error.localizedDescription)")
             exit(1)
         }
+    }
+
+    @MainActor
+    static func runAsk(_ args: [String]) async {
+        let text = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            print("用法: bargoals-harness ask <消息>")
+            return
+        }
+        let config = ConfigStore.load()
+        guard !config.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            print("未配置：请先填写 DeepSeek API Key")
+            exit(1)
+        }
+        let store = Store()
+        let history = [AssistantMessage(role: "user", content: text)]
+        let prompt = AssistantPromptBuilder.user(
+            goals: store.sortedGoals(),
+            roadmap: store.roadmap,
+            todos: store.todoGroups().active,
+            history: history
+        )
+        do {
+            let raw = try await DeepSeekClient(config: config).complete(
+                system: AssistantPromptBuilder.system,
+                user: prompt,
+                jsonMode: true
+            )
+            let parsed = try AssistantParser.parse(raw)
+            print("回复：\(parsed.reply)")
+            for action in parsed.actions {
+                print("  · action \(action.kind): goal=\(action.goal ?? "-") progress=\(action.progress.map { String($0) } ?? "-") deadline=\(action.deadline ?? "-") stage=\(action.stage ?? "-") item=\(action.item ?? "-") note=\(action.note ?? "-") done=\(action.done.map { String($0) } ?? "-") title=\(action.title ?? "-")")
+            }
+        } catch {
+            print("失败：\(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    @MainActor
+    static func runGenNotes(_ args: [String]) async {
+        let force = args.contains("--force")
+        let config = ConfigStore.load()
+        guard !config.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            print("未配置：请先填写 DeepSeek API Key")
+            exit(1)
+        }
+        let store = Store()
+        guard let roadmap = store.roadmap else {
+            print("没有路线图")
+            exit(1)
+        }
+        let client = DeepSeekClient(config: config)
+        let system = "你是学习路线设计助手。为给定阶段中的每条学习条目生成简洁、可检验的「验收标准」。只输出 JSON。"
+        var updated = 0
+        var failed = 0
+        for stage in roadmap.stages {
+            let targets = stage.items.filter {
+                force || ($0.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            guard !targets.isEmpty else { continue }
+            let titles = targets.map(\.title)
+            var user = "## 阶段：\(stage.title)\n\n为下面每条学习条目生成验收标准。要求：每条 1 句话、不超过 60 字；写成可检验的结果（如「能独立…」「产出一份…」「完成…并验证…」）；紧扣条目本身；不要编号；不要重复条目原文。\n\n"
+            for t in titles { user += "- \(t)\n" }
+            user += "\n## 输出 JSON 格式（只输出该 JSON）\n{\"notes\":{\"<条目标题，与上面完全一致>\":\"<验收标准>\"}}"
+            do {
+                let raw = try await client.complete(system: system, user: user, jsonMode: true)
+                let cleaned = ReportParser.stripFences(raw)
+                guard let data = cleaned.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data),
+                      let root = obj as? [String: Any] else {
+                    failed += targets.count
+                    print("阶段「\(stage.title)」返回无法解析，跳过 \(targets.count) 条")
+                    continue
+                }
+                var map: [String: String] = [:]
+                if let notes = root["notes"] as? [String: Any] {
+                    for (k, v) in notes { if let str = v as? String { map[k] = str } }
+                } else {
+                    for (k, v) in root { if let str = v as? String { map[k] = str } }
+                }
+                if map.isEmpty, let arr = (root["notes"] as? [Any]) ?? (root["items"] as? [Any]) {
+                    for case let dict as [String: Any] in arr {
+                        if let t = (dict["title"] as? String) ?? (dict["item"] as? String),
+                           let n = (dict["note"] as? String) ?? (dict["acceptance"] as? String) {
+                            map[t] = n
+                        }
+                    }
+                }
+                let keys = Array(map.keys)
+                var ok = 0
+                for item in targets {
+                    var note = map[item.title]
+                    if note == nil, let idx = TitleMatch.index(of: item.title, in: keys) {
+                        note = map[keys[idx]]
+                    }
+                    if let n = note?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty {
+                        store.setRoadmapItemNote(id: item.id, note: n)
+                        ok += 1
+                        updated += 1
+                    } else {
+                        failed += 1
+                    }
+                }
+                print("阶段「\(stage.title)」: \(ok)/\(targets.count) 条已写入")
+            } catch {
+                failed += targets.count
+                print("阶段「\(stage.title)」失败：\(error.localizedDescription)")
+            }
+        }
+        print("完成：写入 \(updated) 条，失败/缺失 \(failed) 条")
     }
 
     static func showReport() {

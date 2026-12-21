@@ -143,6 +143,14 @@ public final class Store: ObservableObject {
         if goals.count != before { save() }
     }
 
+    public func setGoalDeadline(id: UUID, deadline: Date?) {
+        guard let index = goals.firstIndex(where: { $0.id == id }) else { return }
+        let normalized = deadline.map { Calendar.current.startOfDay(for: $0) }
+        guard goals[index].deadline != normalized else { return }
+        goals[index].deadline = normalized
+        save()
+    }
+
     // MARK: - Roadmap
 
     public func setRoadmapItemDone(id: UUID, done: Bool) {
@@ -151,6 +159,53 @@ public final class Store: ObservableObject {
             if let ii = rm.stages[si].items.firstIndex(where: { $0.id == id }) {
                 guard rm.stages[si].items[ii].isDone != done else { return }
                 rm.stages[si].items[ii].isDone = done
+                roadmap = rm
+                save()
+                return
+            }
+        }
+    }
+
+    public func setRoadmapItemNote(id: UUID, note: String?) {
+        guard var rm = roadmap else { return }
+        let cleaned = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (cleaned?.isEmpty ?? true) ? nil : cleaned
+        for si in rm.stages.indices {
+            if let ii = rm.stages[si].items.firstIndex(where: { $0.id == id }) {
+                guard rm.stages[si].items[ii].note != normalized else { return }
+                rm.stages[si].items[ii].note = normalized
+                roadmap = rm
+                save()
+                return
+            }
+        }
+    }
+
+    public func addRoadmapItem(stageTitle: String, title: String, note: String? = nil) {
+        let stage = stageTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let itemTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stage.isEmpty, !itemTitle.isEmpty else { return }
+        let cleanedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let itemNote = (cleanedNote?.isEmpty ?? true) ? nil : cleanedNote
+        if var rm = roadmap {
+            if let si = rm.stages.firstIndex(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(stage) }) {
+                rm.stages[si].items.append(RoadmapItem(title: itemTitle, note: itemNote))
+            } else {
+                rm.stages.append(RoadmapStage(title: stage, items: [RoadmapItem(title: itemTitle, note: itemNote)]))
+            }
+            roadmap = rm
+            save()
+        } else {
+            roadmap = Roadmap(title: "学习路线", stages: [RoadmapStage(title: stage, items: [RoadmapItem(title: itemTitle, note: itemNote)])])
+            save()
+        }
+    }
+
+    public func deleteRoadmapItem(id: UUID) {
+        guard var rm = roadmap else { return }
+        for si in rm.stages.indices {
+            if let ii = rm.stages[si].items.firstIndex(where: { $0.id == id }) {
+                rm.stages[si].items.remove(at: ii)
                 roadmap = rm
                 save()
                 return

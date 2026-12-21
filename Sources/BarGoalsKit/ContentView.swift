@@ -7,6 +7,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     case goals
     case roadmap
     case inspection
+    case assistant
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .goals: return "目标"
         case .roadmap: return "路线图"
         case .inspection: return "巡检"
+        case .assistant: return "AI助手"
         }
     }
 }
@@ -48,6 +50,7 @@ public struct ContentView: View {
     @State private var todoSubpage: TodoSubpage = .none
     @State private var planFreeHours = "2"
     @State private var planPrompt = ""
+    @State private var assistantInput = ""
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
 
     private var selectedTab: AppTab {
@@ -185,6 +188,8 @@ public struct ContentView: View {
             inspectionSection(report: report, error: error)
                 .padding(.top, 12)
                 .padding(.bottom, 12)
+        case .assistant:
+            assistantPage
         }
     }
 
@@ -1264,6 +1269,168 @@ public struct ContentView: View {
         .contentShape(Rectangle())
     }
 
+    // MARK: - AI Assistant
+
+    private var assistantPage: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if coordinator.assistantMessages.isEmpty && !coordinator.isAssistantResponding {
+                            Text("可以问目标/路线图的事，或直接让我改（如「把某目标进度改成 60%」「阶段一的某条已完成」「给某条加个备注」）；改动会列为建议，点「应用」才生效。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(coordinator.assistantMessages) { message in
+                            assistantMessageView(message)
+                        }
+                        if coordinator.isAssistantResponding {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("思考中…")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        if let error = coordinator.assistantError, !error.isEmpty {
+                            Text(error)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Color.clear.frame(height: 1).id("assistantBottom")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onChange(of: coordinator.assistantMessages.count) { _, _ in
+                    withAnimation { proxy.scrollTo("assistantBottom", anchor: .bottom) }
+                }
+                .onChange(of: coordinator.isAssistantResponding) { _, _ in
+                    withAnimation { proxy.scrollTo("assistantBottom", anchor: .bottom) }
+                }
+            }
+            Divider()
+            HStack(spacing: 8) {
+                TextField("给 AI 助手发消息…", text: $assistantInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5))
+                    .onSubmit(sendAssistant)
+                    .disabled(coordinator.isAssistantResponding)
+                Button("发送", action: sendAssistant)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(
+                        coordinator.isAssistantResponding
+                            || assistantInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+        }
+        .frame(height: LayoutMetrics.assistantPageHeight)
+    }
+
+    private func sendAssistant() {
+        let text = assistantInput
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        Task {
+            let ok = await coordinator.sendAssistantMessage(text)
+            if ok { assistantInput = "" }
+        }
+    }
+
+    @ViewBuilder
+    private func assistantMessageView(_ message: AssistantMessage) -> some View {
+        let isUser = message.role == "user"
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+            HStack {
+                if isUser { Spacer(minLength: 36) }
+                Text(message.content)
+                    .font(.system(size: 12.5))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isUser ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                if !isUser { Spacer(minLength: 36) }
+            }
+            if !isUser, let actions = message.actions {
+                ForEach(actions) { action in
+                    assistantActionRow(action, message: message)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+
+    private func assistantActionRow(_ action: AssistantAction, message: AssistantMessage) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(assistantActionSummary(action))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if action.applied == true {
+                Text("已应用")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.green)
+            } else if action.ignored == true {
+                Text("已忽略")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else {
+                Button("忽略") {
+                    coordinator.ignoreAssistantAction(messageID: message.id, actionID: action.id)
+                }
+                .controlSize(.small)
+                Button("应用") {
+                    coordinator.applyAssistantAction(messageID: message.id, actionID: action.id)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+    }
+
+    private func assistantActionSummary(_ action: AssistantAction) -> String {
+        switch action.kind {
+        case "set_goal_progress":
+            let pct = Int(((action.progress ?? 0) * 100).rounded())
+            return "目标「\(action.goal ?? "?")」进度 → \(pct)%"
+        case "set_goal_deadline":
+            return "目标「\(action.goal ?? "?")」截止 → \(action.deadline ?? "无")"
+        case "add_goal":
+            let deadline = action.deadline.map { "，截止 \($0)" } ?? ""
+            return "新增目标「\(action.title ?? action.goal ?? "?")」\(deadline)"
+        case "delete_goal":
+            return "删除目标「\(action.goal ?? "?")」"
+        case "set_item_done":
+            return "\(action.done == true ? "勾选" : "取消勾选")「\(action.stage ?? "?") › \(action.item ?? "?")」"
+        case "set_item_note":
+            let note = action.note ?? ""
+            return "更新「\(action.stage ?? "?") › \(action.item ?? "?")」备注：\(note.prefix(40))\(note.count > 40 ? "…" : "")"
+        case "add_item":
+            return "在「\(action.stage ?? "?")」新增条目「\(action.item ?? "?")」"
+        case "delete_item":
+            return "删除条目「\(action.stage ?? "?") › \(action.item ?? "?")」"
+        default:
+            return action.kind
+        }
+    }
+
     // MARK: - Footer
 
     private var footer: some View {
@@ -1450,6 +1617,8 @@ public struct ContentView: View {
                 height += 4 + 18
             }
             height += 12
+        case .assistant:
+            height = LayoutMetrics.assistantPageHeight - 2
         }
         return height + 2
     }

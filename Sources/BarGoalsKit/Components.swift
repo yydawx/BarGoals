@@ -20,6 +20,7 @@ enum LayoutMetrics {
     static let planItemRowHeight: CGFloat = 40
     static let focusPageHeight: CGFloat = 178
     static let navBarHeight: CGFloat = 36
+    static let assistantPageHeight: CGFloat = 470
     static let inspectionCardHeight: CGFloat = 66
 }
 

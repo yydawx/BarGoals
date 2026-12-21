@@ -7,7 +7,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue?style=flat-square)
 ![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.4.2-green?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.5.0-green?style=flat-square)
 ![Zero deps](https://img.shields.io/badge/dependencies-none-lightgrey?style=flat-square)
 
 [简体中文](#中文) · [English](#english)
@@ -35,7 +35,7 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 
 ### 功能
 
-顶部导航栏切换 5 个页面（记住上次停留的页，内容超高自动滚动）：
+顶部导航栏切换 6 个页面（记住上次停留的页，内容超高自动滚动）：
 
 - **待办** — 回车快速添加今天要做的事；点圆圈完成/取消；没做完的自动顺延（带「昨天」或日期标记），以前完成的自动隐藏。底部两个子页入口：
   - **完成历史与统计**：今日 / 本周 / 本月 / 累计完成数、近 7 天完成柱状图、全部已完成待办列表（可删除）
@@ -46,6 +46,7 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
 - **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
 - 报告窗口里可**继续对话**：针对巡检结果追问或解释自己的情况；上下文包含报告、目标、路线图与对话记录，对话随报告保存
+- **AI助手**（独立 tab）：对话式了解并修改所有目标与路线图——改进度 / 截止日期、增删目标、勾选条目、改验收标准备注、增删条目；每次改动以建议卡片列出，点「应用」才生效、可忽略；对话存 `assistant.json`
 - 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
 
 ### AI 巡检是怎么工作的
@@ -140,6 +141,8 @@ swift run bargoals-harness inspect --dry-run          # 只打印将发给 LLM �
 swift run bargoals-harness inspect                    # 跑一次真实巡检并保存报告
 swift run bargoals-harness import roadmap.md          # 预览导入（调 LLM 但不写入；不传文件读 stdin）
 swift run bargoals-harness import roadmap.md --apply  # 应用导入
+swift run bargoals-harness ask "消息"                  # 单轮询问 AI 助手（不写入对话）
+swift run bargoals-harness gen-notes [--force]        # 为路线图条目批量生成验收标准备注
 swift run bargoals-harness show-report                # 打印最近一份报告 JSON
 ```
 
@@ -178,6 +181,7 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 - **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"
 - **AI suggestions never auto-apply**: each goal-progress / roadmap-item suggestion must be explicitly applied or ignored in the report window
 - **Chat with the report**: continue the conversation inside the report window to explain context or ask follow-ups; replies use the report, goals, roadmap and chat history, and the thread is saved with the report
+- **AI assistant** (own tab): chat to understand and modify all goals and the roadmap — progress, deadlines, add/delete goals, check items, edit notes, add/delete items; each change is proposed as a card and applied only when you confirm; the thread is saved in `assistant.json`
 - Menu bar label shows remaining todo count; footer gear opens Settings, `⋯` reveals the data file or quits
 
 ### How AI inspection works
@@ -241,6 +245,8 @@ swift run bargoals-harness inspect --dry-run          # print the exact LLM prom
 swift run bargoals-harness inspect                    # run a real inspection and save the report
 swift run bargoals-harness import roadmap.md          # preview-only import (reads stdin if no file)
 swift run bargoals-harness import roadmap.md --apply  # apply the import
+swift run bargoals-harness ask "message"              # one-shot question to the AI assistant
+swift run bargoals-harness gen-notes [--force]        # batch-generate acceptance notes for roadmap items
 swift run bargoals-harness show-report                # print latest report JSON
 ```
 

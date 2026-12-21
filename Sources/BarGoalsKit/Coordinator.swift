@@ -26,6 +26,10 @@ public final class InspectionCoordinator: ObservableObject {
     @Published public private(set) var isChatting = false
     @Published public private(set) var chatError: String?
 
+    @Published public private(set) var assistantMessages: [AssistantMessage] = []
+    @Published public private(set) var isAssistantResponding = false
+    @Published public private(set) var assistantError: String?
+
     private var timer: Timer?
 
     public init(
@@ -39,6 +43,7 @@ public final class InspectionCoordinator: ObservableObject {
         self.config = config
         self.state = state
         self.latestReport = reportStore.latest()
+        self.assistantMessages = Self.loadAssistantMessages()
     }
 
     // MARK: - Scheduling
@@ -351,6 +356,169 @@ public final class InspectionCoordinator: ObservableObject {
         todoPlan = nil
         todoPlanSelection = []
         planError = nil
+    }
+
+    // MARK: - AI assistant
+
+    private static let assistantEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+    private static let assistantDecoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+
+    private static func loadAssistantMessages() -> [AssistantMessage] {
+        guard let data = try? Data(contentsOf: AppPaths.assistantChatFile),
+              let messages = try? assistantDecoder.decode([AssistantMessage].self, from: data) else {
+            return []
+        }
+        return messages
+    }
+
+    private func saveAssistantMessages() {
+        do {
+            try FileManager.default.createDirectory(
+                at: AppPaths.assistantChatFile.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try Self.assistantEncoder.encode(assistantMessages)
+            try data.write(to: AppPaths.assistantChatFile, options: .atomic)
+        } catch {
+            NSLog("BarGoals: 保存助手对话失败：\(error)")
+        }
+    }
+
+    @discardableResult
+    public func sendAssistantMessage(_ text: String) async -> Bool {
+        guard !isAssistantResponding else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        reloadConfigFromDiskIfChanged()
+        guard !config.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            assistantError = "请先在设置里填写 DeepSeek API Key"
+            return false
+        }
+        isAssistantResponding = true
+        assistantError = nil
+        defer { isAssistantResponding = false }
+
+        let before = assistantMessages
+        assistantMessages.append(AssistantMessage(role: "user", content: trimmed))
+        saveAssistantMessages()
+        do {
+            let prompt = AssistantPromptBuilder.user(
+                goals: store.sortedGoals(),
+                roadmap: store.roadmap,
+                todos: store.todoGroups().active,
+                history: assistantMessages
+            )
+            let raw = try await DeepSeekClient(config: config).complete(
+                system: AssistantPromptBuilder.system,
+                user: prompt,
+                jsonMode: true
+            )
+            let parsed = try AssistantParser.parse(raw)
+            assistantMessages.append(AssistantMessage(
+                role: "assistant",
+                content: parsed.reply,
+                actions: parsed.actions.isEmpty ? nil : parsed.actions
+            ))
+            saveAssistantMessages()
+            return true
+        } catch {
+            assistantMessages = before
+            saveAssistantMessages()
+            assistantError = Self.describe(error)
+            return false
+        }
+    }
+
+    public func applyAssistantAction(messageID: UUID, actionID: UUID) {
+        guard let mi = assistantMessages.firstIndex(where: { $0.id == messageID }),
+              let ai = assistantMessages[mi].actions?.firstIndex(where: { $0.id == actionID }) else { return }
+        let action = assistantMessages[mi].actions![ai]
+        guard action.applied != true, action.ignored != true else { return }
+        if applyToStore(action) {
+            assistantMessages[mi].actions?[ai].applied = true
+            assistantError = nil
+            saveAssistantMessages()
+        } else {
+            assistantError = "无法应用：没找到对应的目标/路线图条目，可能标题已变化"
+        }
+    }
+
+    public func ignoreAssistantAction(messageID: UUID, actionID: UUID) {
+        guard let mi = assistantMessages.firstIndex(where: { $0.id == messageID }),
+              let ai = assistantMessages[mi].actions?.firstIndex(where: { $0.id == actionID }) else { return }
+        guard assistantMessages[mi].actions![ai].applied != true else { return }
+        assistantMessages[mi].actions?[ai].ignored = true
+        saveAssistantMessages()
+    }
+
+    public func clearAssistantChat() {
+        assistantMessages = []
+        assistantError = nil
+        saveAssistantMessages()
+    }
+
+    private func findGoalID(_ title: String?) -> UUID? {
+        guard let title else { return nil }
+        let goals = store.sortedGoals()
+        guard let idx = TitleMatch.index(of: title, in: goals.map(\.title)) else { return nil }
+        return goals[idx].id
+    }
+
+    private func findRoadmapItem(stage: String?, item: String?) -> (stageID: UUID, itemID: UUID)? {
+        guard let stage, let item, let roadmap = store.roadmap else { return nil }
+        let stageTitles = roadmap.stages.map(\.title)
+        guard let si = TitleMatch.index(of: stage, in: stageTitles) else { return nil }
+        let target = roadmap.stages[si]
+        guard let ii = TitleMatch.index(of: item, in: target.items.map(\.title)) else { return nil }
+        return (target.id, target.items[ii].id)
+    }
+
+    private func applyToStore(_ action: AssistantAction) -> Bool {
+        switch action.kind {
+        case "set_goal_progress":
+            guard let id = findGoalID(action.goal), let progress = action.progress else { return false }
+            store.setGoalProgress(id: id, progress: progress)
+            return true
+        case "set_goal_deadline":
+            guard let id = findGoalID(action.goal) else { return false }
+            store.setGoalDeadline(id: id, deadline: ImportMerger.parseDeadline(action.deadline))
+            return true
+        case "add_goal":
+            guard let title = action.title ?? action.goal, !title.isEmpty else { return false }
+            store.addGoal(title: title, deadline: ImportMerger.parseDeadline(action.deadline))
+            return true
+        case "delete_goal":
+            guard let id = findGoalID(action.goal) else { return false }
+            store.deleteGoal(id: id)
+            return true
+        case "set_item_done":
+            guard let ids = findRoadmapItem(stage: action.stage, item: action.item) else { return false }
+            store.setRoadmapItemDone(id: ids.itemID, done: action.done ?? true)
+            return true
+        case "set_item_note":
+            guard let ids = findRoadmapItem(stage: action.stage, item: action.item), let note = action.note else { return false }
+            store.setRoadmapItemNote(id: ids.itemID, note: note)
+            return true
+        case "add_item":
+            guard let stage = action.stage, let item = action.item, !item.isEmpty else { return false }
+            store.addRoadmapItem(stageTitle: stage, title: item, note: action.note)
+            return true
+        case "delete_item":
+            guard let ids = findRoadmapItem(stage: action.stage, item: action.item) else { return false }
+            store.deleteRoadmapItem(id: ids.itemID)
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - Helpers
