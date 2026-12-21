@@ -71,11 +71,9 @@ public struct ReportView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
-            if report.metrics.firstRun {
-                Text("首次巡检（回看窗口），之后只统计增量。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-            }
+            Text("统计窗口：最近 \(coordinator.config.lookbackDays) 天内编辑的文件（每次无条件全量统计）。")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
 
             // 学习量
             VStack(alignment: .leading, spacing: 4) {

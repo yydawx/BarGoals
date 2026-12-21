@@ -7,7 +7,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue?style=flat-square)
 ![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.3.2-green?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.3.3-green?style=flat-square)
 ![Zero deps](https://img.shields.io/badge/dependencies-none-lightgrey?style=flat-square)
 
 [简体中文](#中文) · [English](#english)
@@ -51,14 +51,14 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 
 - 每天固定时刻（默认 22:30，可改）自动巡检；启动时若已过点会补跑；断网 / 睡眠后同样补跑
 - **巡检资料位置可配置**：GitHub 仓库（链接或 `owner/name`，REST API）、CNB 等任意可 clone 的 git 仓库（本地镜像 + git diff 取增量）、或本地笔记目录（按文件修改时间筛选变更）；公开仓库不需要 token
-- **只取增量**：本地记录上次巡检到的检查点（commit SHA / 本地时间戳），下次只取增量；首次巡检回看 7 天
+- **无条件滚动窗口**：每次巡检都直接统计最近 `lookbackDays`（默认 1）天内最后编辑 / 提交过的文件，不依赖检查点；本地目录按文件修改时间，git 源按提交时间
 - **客观数字代码算**（提交数、活跃天数、增删行数、变更文件与目录分布），**主观评价交给 DeepSeek**（JSON 模式）：一句话总结、学习量等级（A/B/C/D）+ 评语、0–5 条建议、每个目标的建议进度、路线图条目的建议完成
 - 送给 LLM 的上下文有上限：提交 / 文件列表各最多 60 条，最多 12 个文件片段（各 30 行、1600 字符）
 - 历史报告存 `reports/`（保留最近 20 份）；system prompt 可用 `prompt.md` 外置覆盖，调 prompt 不用重新编译
 
 ```mermaid
 flowchart LR
-    A[(巡检资料位置<br/>GitHub · CNB · 本地目录)] -->|增量：commits / 变更文件| B[客观指标<br/>提交 / 活跃天 / 行数]
+    A[(巡检资料位置<br/>GitHub · CNB · 本地目录)] -->|最近 1 天内编辑/提交的文件| B[客观指标<br/>提交 / 活跃天 / 行数]
     A -->|文件片段截断| C[上下文组装]
     B --> C
     D[目标 · 路线图 · 待办] --> C
@@ -116,7 +116,7 @@ make install   # 可选：拷到 /Applications（之后可在 系统设置 → �
 | `llmAPIKey` | `""` | DeepSeek API Key |
 | `maxFileExcerpts` | `12` | 每次最多附带多少个文件片段 |
 | `excerptLines` | `30` | 每个片段最多行数 |
-| `lookbackDays` | `7` | 首次巡检回看天数 |
+| `lookbackDays` | `1` | 巡检窗口天数：每次统计最近 N 天内编辑 / 提交过的文件 |
 
 ### 数据文件（`~/Library/Application Support/BarGoals/`）
 
@@ -181,7 +181,7 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 
 - Runs daily at a fixed time (default 22:30, configurable); catches up on launch if overdue; resumes after sleep/offline
 - **Configurable notes location**: a GitHub repo (URL or `owner/repo`, REST API), any clonable git repo such as CNB (local mirror + git diff), or a local notes folder (changed files by mtime). Public repos need no token.
-- **Incremental only**: stores the last checkpoint (commit SHA / local timestamp) and diffs from it; first run looks back 7 days
+- **Unconditional rolling window**: every run inspects files edited or committed within the last `lookbackDays` days (default 1), with no checkpoint gating. Local folders use file mtime; git sources use commit time.
 - **Objective metrics computed in code** (commits, active days, added/deleted lines, changed files & top paths); **qualitative review by DeepSeek** (JSON mode): one-line summary, learning-volume grade (A/B/C/D) + comment, 0–5 findings, suggested goal progress, suggested roadmap item completion
 - Bounded context: up to 60 commits, 60 files, 12 file excerpts (30 lines / 1600 chars each)
 - Reports kept in `reports/` (latest 20); override the system prompt via `prompt.md` without rebuilding

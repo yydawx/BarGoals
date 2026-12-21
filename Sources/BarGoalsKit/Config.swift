@@ -25,7 +25,7 @@ public struct AppConfig: Codable, Equatable {
     public var llmAPIKey: String = ""
     public var maxFileExcerpts: Int = 12
     public var excerptLines: Int = 30
-    public var lookbackDays: Int = 7
+    public var lookbackDays: Int = 1
 
     public init() {}
 

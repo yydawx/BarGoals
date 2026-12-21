@@ -54,8 +54,8 @@ struct LocalNotesSourceTests {
         try "x".write(to: dir.appendingPathComponent("node_modules/pkg/readme.md"), atomically: true, encoding: .utf8)
 
         let source = LocalNotesSource(root: dir)
-        let delta = try await source.delta(previous: nil, lookbackDays: 7, now: now)
-        #expect(delta.firstRun)
+        let delta = try await source.delta(previous: nil, lookbackDays: 1, now: now)
+        #expect(!delta.firstRun)
         #expect(delta.commits.isEmpty)
         #expect(delta.files.map(\.filename) == ["a.md"])
         #expect(delta.files[0].additions == 2)
@@ -64,15 +64,19 @@ struct LocalNotesSourceTests {
         let text = try await source.fileText(path: "a.md")
         #expect(text.contains("line1"))
 
-        let same = try await source.delta(previous: delta.head, lookbackDays: 7, now: now.addingTimeInterval(60))
-        #expect(same.isEmpty)
-        #expect(!same.firstRun)
+        // 无条件：即使带着 checkpoint，窗口内文件仍然被扫到
+        let again = try await source.delta(previous: delta.head, lookbackDays: 1, now: now.addingTimeInterval(60))
+        #expect(again.files.map(\.filename) == ["a.md"])
 
         let newURL = dir.appendingPathComponent("new.md")
         try "fresh".write(to: newURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.modificationDate: now.addingTimeInterval(120)], ofItemAtPath: newURL.path)
-        let changed = try await source.delta(previous: delta.head, lookbackDays: 7, now: now.addingTimeInterval(180))
-        #expect(changed.files.map(\.filename) == ["new.md"])
+        let changed = try await source.delta(previous: nil, lookbackDays: 1, now: now.addingTimeInterval(180))
+        #expect(changed.files.map(\.filename) == ["a.md", "new.md"])
+
+        // 两天后：窗口内没有文件
+        let stale = try await source.delta(previous: nil, lookbackDays: 1, now: now.addingTimeInterval(2 * 86400))
+        #expect(stale.isEmpty)
     }
 }
 
@@ -98,8 +102,8 @@ struct GitMirrorNotesSourceTests {
 
         let source = GitMirrorNotesSource(url: work.path, branch: "main", mirrorRoot: mirrors)
         let now = Date()
-        let first = try await source.delta(previous: nil, lookbackDays: 7, now: now)
-        #expect(first.firstRun)
+        let first = try await source.delta(previous: nil, lookbackDays: 1, now: now)
+        #expect(!first.firstRun)
         #expect(first.commits.count == 1)
         #expect(first.commits[0].message == "Add first note")
         #expect(first.files.contains { $0.filename == "note.md" })
@@ -107,18 +111,19 @@ struct GitMirrorNotesSourceTests {
         let text = try await source.fileText(path: "note.md")
         #expect(text.contains("note 1"))
 
-        let same = try await source.delta(previous: first.head, lookbackDays: 7, now: now)
-        #expect(same.isEmpty)
+        // 无条件：带 checkpoint 再跑同一窗口，结果一致
+        let again = try await source.delta(previous: first.head, lookbackDays: 1, now: now)
+        #expect(again.commits.count == 1)
+        #expect(again.files.contains { $0.filename == "note.md" })
 
         try "line1\nline2\nline3\n".write(to: work.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
         try "new".write(to: work.appendingPathComponent("plan.md"), atomically: true, encoding: .utf8)
         try git(["add", "."])
         try git(["commit", "-q", "-m", "Update notes"])
 
-        let second = try await source.delta(previous: first.head, lookbackDays: 7, now: now)
-        #expect(!second.firstRun)
-        #expect(second.commits.count == 1)
-        #expect(second.commits[0].message == "Update notes")
+        let second = try await source.delta(previous: first.head, lookbackDays: 1, now: now)
+        #expect(second.commits.count == 2)
+        #expect(second.commits.first?.message == "Update notes")
         #expect(second.files.map(\.filename).sorted() == ["note.md", "plan.md"])
         #expect(second.head != first.head)
     }

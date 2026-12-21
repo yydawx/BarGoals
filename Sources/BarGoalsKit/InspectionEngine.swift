@@ -141,7 +141,6 @@ public enum PromptBuilder {
         commits: [GitHubCommit],
         files: [GitHubFileChange],
         excerpts: [FileExcerpt],
-        firstRun: Bool,
         lookbackDays: Int,
         note: String? = nil
     ) -> String {
@@ -173,7 +172,7 @@ public enum PromptBuilder {
         }
 
         out += "## 本次巡检范围\n"
-        out += firstRun ? "首次巡检，回看最近 \(lookbackDays) 天\n" : "上次巡检以来的增量\n"
+        out += "最近 \(lookbackDays) 天内编辑或提交过的笔记（滚动窗口，每次全量统计）\n"
         out += "\n## 客观统计（由程序计算，可信）\n"
         out += "提交数 \(metrics.commits) · 活跃天数 \(metrics.activeDays) · 新增 \(metrics.additions) 行 · 删除 \(metrics.deletions) 行 · 变更文件 \(metrics.filesChanged) 个\n"
         if !metrics.topPaths.isEmpty {
@@ -418,11 +417,9 @@ public struct InspectorEngine {
             let metrics = InspectionMetrics(windowEnd: now, firstRun: delta.firstRun)
             let report = InspectionReport(
                 createdAt: now,
-                summary: delta.firstRun ? "回看窗口内没有发现可巡检的笔记。" : "自上次巡检以来没有新的笔记变更。",
+                summary: "最近 \(config.lookbackDays) 天内没有编辑过的笔记文件。",
                 grade: "—",
-                learningComment: delta.firstRun
-                    ? "回看窗口内没有找到新近修改的笔记，可以检查资料位置或先写点东西。"
-                    : "本周期没有检测到新的笔记变更，如果有学习但没记笔记，可以考虑补记。",
+                learningComment: "最近 \(config.lookbackDays) 天内没有找到新编辑的笔记，可以检查资料位置或先写点东西。",
                 findings: [],
                 metrics: metrics
             )
@@ -470,7 +467,6 @@ public struct InspectorEngine {
             commits: delta.commits,
             files: files,
             excerpts: excerpts,
-            firstRun: delta.firstRun,
             lookbackDays: config.lookbackDays,
             note: delta.note
         )

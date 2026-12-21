@@ -117,22 +117,6 @@ public struct GitHubNotesSource: NotesSource {
 
     public func delta(previous: String?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
         let head = try await client.headSHA(repo: repo, branch: branch, token: token)
-        if let prev = previous, !prev.isEmpty {
-            if prev == head {
-                return SourceDelta(head: head, commits: [], files: [], firstRun: false)
-            }
-            do {
-                let cmp = try await client.compare(repo: repo, base: prev, head: head, token: token)
-                return SourceDelta(head: head, commits: cmp.commits, files: cmp.files, firstRun: false)
-            } catch {
-                // base 可能因 force-push 不存在，退化为首次巡检
-                return try await firstRunDelta(head: head, now: now, lookbackDays: lookbackDays)
-            }
-        }
-        return try await firstRunDelta(head: head, now: now, lookbackDays: lookbackDays)
-    }
-
-    private func firstRunDelta(head: String, now: Date, lookbackDays: Int) async throws -> SourceDelta {
         let since = now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
         var commits = (try? await client.commits(repo: repo, branch: branch, since: since, token: token)) ?? []
         var files: [GitHubFileChange] = []
@@ -143,7 +127,7 @@ public struct GitHubNotesSource: NotesSource {
             files = cmp.files
             if commits.isEmpty { commits = cmp.commits }
         }
-        return SourceDelta(head: head, commits: commits, files: files, firstRun: true)
+        return SourceDelta(head: head, commits: commits, files: files, firstRun: false)
     }
 
     public func fileText(path: String) async throws -> String {
@@ -167,13 +151,7 @@ public struct LocalNotesSource: NotesSource {
         guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
             throw InspectorError.notConfigured("本地笔记目录不存在：\(root.path)")
         }
-        let firstRun = previous == nil
-        let since: Date
-        if let prev = previous, let parsed = Self.iso.date(from: prev) {
-            since = parsed
-        } else {
-            since = now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
-        }
+        let since = now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
 
         let skipDirs: Set<String> = [".git", ".obsidian", ".build", "node_modules", ".svn", ".hg", "Pods", "__pycache__"]
         var files: [GitHubFileChange] = []
@@ -208,7 +186,7 @@ public struct LocalNotesSource: NotesSource {
             head: Self.iso.string(from: now),
             commits: [],
             files: files,
-            firstRun: firstRun,
+            firstRun: false,
             note: note
         )
     }
@@ -370,21 +348,6 @@ public struct GitMirrorNotesSource: NotesSource {
     public func delta(previous: String?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
         try ensureMirror()
         let head = try resolveHead()
-        if let prev = previous, !prev.isEmpty {
-            if prev == head {
-                return SourceDelta(head: head, commits: [], files: [], firstRun: false)
-            }
-            if (try? git(["cat-file", "-e", "\(prev)^{commit}"])) != nil {
-                let commits = try parseLog(["log", "--format=%H%x1f%aI%x1f%s", "-n", "200", "\(prev)..\(head)"])
-                let files = try numstatFiles(base: prev, head: head)
-                return SourceDelta(head: head, commits: commits, files: files, firstRun: false)
-            }
-            // checkpoint 失效（force-push 等）→ 退化为首次巡检
-        }
-        return try firstRunDelta(head: head, now: now, lookbackDays: lookbackDays)
-    }
-
-    private func firstRunDelta(head: String, now: Date, lookbackDays: Int) throws -> SourceDelta {
         let since = ISO8601DateFormatter().string(from: now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400))
         let commits = try parseLog(["log", "--format=%H%x1f%aI%x1f%s", "-n", "200", "--since=\(since)", head])
         var files: [GitHubFileChange] = []
@@ -401,7 +364,7 @@ public struct GitMirrorNotesSource: NotesSource {
                 files = (try? numstatFiles(base: base, head: head)) ?? []
             }
         }
-        return SourceDelta(head: head, commits: commits, files: files, firstRun: true)
+        return SourceDelta(head: head, commits: commits, files: files, firstRun: false)
     }
 
     public func fileText(path: String) async throws -> String {

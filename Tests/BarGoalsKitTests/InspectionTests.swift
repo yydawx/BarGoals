@@ -242,7 +242,6 @@ struct InspectionTests {
             commits: commits,
             files: files,
             excerpts: [FileExcerpt(path: "README.md", text: "# hi")],
-            firstRun: true,
             lookbackDays: 7
         )
         #expect(prompt.contains("完成 K230 PR"))
