@@ -10,6 +10,13 @@ public struct ImportGoalSpec: Codable, Equatable {
 public struct ImportItemSpec: Codable, Equatable {
     public var title: String
     public var done: Bool?
+    public var note: String?
+
+    public init(title: String, done: Bool? = nil, note: String? = nil) {
+        self.title = title
+        self.done = done
+        self.note = note
+    }
 }
 
 public struct ImportStageSpec: Codable, Equatable {
@@ -67,9 +74,10 @@ public enum ImportPromptBuilder {
         - deadline 用 "YYYY-MM-DD" 或 null（无法确定时）。
         - 文档里没有路线图就省略 roadmap 字段；没有目标就给空数组。
         - 已有目标/阶段/条目不要重复输出。
+        - 条目下的子要点、验收标准、补充说明等细节放进该条目的 note 字段（一段文本），不要拆成同级条目或丢弃；没有就省略。
 
         ## 输出 JSON 格式（只输出该 JSON）
-        {"goals":[{"title":"...","deadline":"YYYY-MM-DD 或 null"}],"roadmap":{"title":"路线图标题","stages":[{"title":"阶段名","items":[{"title":"条目"}]}]}}
+        {"goals":[{"title":"...","deadline":"YYYY-MM-DD 或 null"}],"roadmap":{"title":"路线图标题","stages":[{"title":"阶段名","items":[{"title":"条目","note":"可选：子要点/验收标准"}]}]}}
         """
         return out
     }
@@ -91,6 +99,13 @@ public struct GoalDeadlineUpdate: Equatable {
 public struct ImportItemDraft: Equatable {
     public var title: String
     public var done: Bool
+    public var note: String?
+
+    public init(title: String, done: Bool, note: String? = nil) {
+        self.title = title
+        self.done = done
+        self.note = note
+    }
 }
 
 public struct ImportStageDraft: Equatable {
@@ -102,6 +117,14 @@ public struct ImportItemAdd: Equatable {
     public var stageID: UUID
     public var stageTitle: String
     public var title: String
+    public var note: String?
+
+    public init(stageID: UUID, stageTitle: String, title: String, note: String? = nil) {
+        self.stageID = stageID
+        self.stageTitle = stageTitle
+        self.title = title
+        self.note = note
+    }
 }
 
 public struct ImportPlan: Equatable {
@@ -130,6 +153,13 @@ public enum ImportMerger {
         f.dateFormat = "yyyy-MM-dd"
         guard let d = f.date(from: str) else { return nil }
         return calendar.startOfDay(for: d)
+    }
+
+    private static func cleanNote(_ note: String?) -> String? {
+        guard let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     private static func formatDay(_ d: Date) -> String {
@@ -181,14 +211,14 @@ public enum ImportMerger {
                         guard !itemTitle.isEmpty else { continue }
                         if TitleMatch.index(of: itemTitle, in: existingItems) != nil { continue }
                         if plan.itemAdds.contains(where: { $0.stageID == existingStage.id && TitleMatch.normalize($0.title) == TitleMatch.normalize(itemTitle) }) { continue }
-                        plan.itemAdds.append(ImportItemAdd(stageID: existingStage.id, stageTitle: existingStage.title, title: itemTitle))
+                        plan.itemAdds.append(ImportItemAdd(stageID: existingStage.id, stageTitle: existingStage.title, title: itemTitle, note: cleanNote(item.note)))
                     }
                 } else if let pendingIdx = plan.stageAdds.firstIndex(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(stageTitle) }) {
                     for item in st.items ?? [] {
                         let itemTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !itemTitle.isEmpty else { continue }
                         if plan.stageAdds[pendingIdx].items.contains(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(itemTitle) }) { continue }
-                        plan.stageAdds[pendingIdx].items.append(ImportItemDraft(title: itemTitle, done: item.done ?? false))
+                        plan.stageAdds[pendingIdx].items.append(ImportItemDraft(title: itemTitle, done: item.done ?? false, note: cleanNote(item.note)))
                     }
                 } else {
                     var items: [ImportItemDraft] = []
@@ -196,7 +226,7 @@ public enum ImportMerger {
                         let itemTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !itemTitle.isEmpty else { continue }
                         if items.contains(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(itemTitle) }) { continue }
-                        items.append(ImportItemDraft(title: itemTitle, done: item.done ?? false))
+                        items.append(ImportItemDraft(title: itemTitle, done: item.done ?? false, note: cleanNote(item.note)))
                     }
                     plan.stageAdds.append(ImportStageDraft(title: stageTitle, items: items))
                 }

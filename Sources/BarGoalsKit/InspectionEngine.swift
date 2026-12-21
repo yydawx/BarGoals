@@ -166,6 +166,9 @@ public enum PromptBuilder {
                 out += "- 阶段「\(stage.title)」\n"
                 for item in stage.items {
                     out += "  - [\(item.isDone ? "x" : " ")] \(item.title)\n"
+                    if let note = item.note, !note.isEmpty {
+                        out += "      （备注：\(note.replacingOccurrences(of: "\n", with: " "))）\n"
+                    }
                 }
             }
             out += "\n"

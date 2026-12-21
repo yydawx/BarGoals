@@ -13,6 +13,7 @@ enum LayoutMetrics {
     static let goalFormHeight: CGFloat = 84
     static let stageRowHeight: CGFloat = 26
     static let stageItemRowHeight: CGFloat = 24
+    static let stageItemNoteHeight: CGFloat = 26
     static let stageSpacing: CGFloat = 6
     static let historyRowHeight: CGFloat = 28
     static let historyEditHeight: CGFloat = 106
@@ -209,30 +210,44 @@ struct RoadmapStageRow: View {
             if expanded {
                 VStack(spacing: 0) {
                     ForEach(stage.items) { item in
-                        HStack(spacing: 2) {
-                            Button {
-                                onSetItemDone(item.id, !item.isDone)
-                            } label: {
-                                Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(item.isDone ? Color.accentColor : Color.secondary)
-                                    .frame(width: 26, height: LayoutMetrics.stageItemRowHeight)
-                                    .contentShape(Rectangle())
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 2) {
+                                Button {
+                                    onSetItemDone(item.id, !item.isDone)
+                                } label: {
+                                    Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(item.isDone ? Color.accentColor : Color.secondary)
+                                        .frame(width: 26, height: LayoutMetrics.stageItemRowHeight)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(item.isDone ? "标为未完成" : "标为已完成")
+                                Text(item.title)
+                                    .font(.system(size: 12.5))
+                                    .strikethrough(item.isDone, color: .secondary)
+                                    .foregroundStyle(item.isDone ? Color.secondary : Color.primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .textSelection(.enabled)
+                                Spacer(minLength: 4)
                             }
-                            .buttonStyle(.plain)
-                            .help(item.isDone ? "标为未完成" : "标为已完成")
-                            Text(item.title)
-                                .font(.system(size: 12.5))
-                                .strikethrough(item.isDone, color: .secondary)
-                                .foregroundStyle(item.isDone ? Color.secondary : Color.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .textSelection(.enabled)
-                            Spacer(minLength: 4)
+                            .padding(.leading, 6)
+                            .padding(.trailing, 6)
+                            .frame(height: LayoutMetrics.stageItemRowHeight)
+                            if let note = item.note, !note.isEmpty {
+                                Text(note)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .truncationMode(.tail)
+                                    .textSelection(.enabled)
+                                    .padding(.leading, 34)
+                                    .padding(.trailing, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .frame(height: LayoutMetrics.stageItemNoteHeight, alignment: .topLeading)
+                            }
                         }
-                        .padding(.leading, 6)
-                        .padding(.trailing, 6)
-                        .frame(height: LayoutMetrics.stageItemRowHeight)
                     }
                 }
             }

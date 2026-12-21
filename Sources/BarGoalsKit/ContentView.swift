@@ -1436,6 +1436,7 @@ public struct ContentView: View {
                     height += LayoutMetrics.stageRowHeight
                     if expandedStages.contains(stage.id) {
                         height += CGFloat(stage.items.count) * LayoutMetrics.stageItemRowHeight
+                        height += CGFloat(stage.items.filter { !($0.note ?? "").isEmpty }.count) * LayoutMetrics.stageItemNoteHeight
                     }
                 }
             } else {

@@ -227,14 +227,14 @@ public final class Store: ObservableObject {
                 if !rm.stages.contains(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(st.title) }) {
                     rm.stages.append(RoadmapStage(
                         title: st.title,
-                        items: st.items.map { RoadmapItem(title: $0.title, isDone: $0.done) }
+                        items: st.items.map { RoadmapItem(title: $0.title, isDone: $0.done, note: $0.note) }
                     ))
                     changed = true
                 }
             }
             for it in plan.itemAdds {
                 if let si = rm.stages.firstIndex(where: { $0.id == it.stageID }) {
-                    rm.stages[si].items.append(RoadmapItem(title: it.title))
+                    rm.stages[si].items.append(RoadmapItem(title: it.title, note: it.note))
                     changed = true
                 }
             }

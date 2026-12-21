@@ -325,4 +325,58 @@ struct InspectionTests {
         #expect(reloaded?.chatHistory?.map(\.content) == ["hi", "hello"])
         #expect(reloaded?.chatHistory?.first?.role == "user")
     }
+    @Test func promptsIncludeRoadmapItemNotes() {
+        let note = "验收标准：集成 Google Benchmark"
+        let roadmap = Roadmap(title: "R", stages: [
+            RoadmapStage(title: "阶段一", items: [RoadmapItem(title: "建立 EdgeComputeLab", note: note)]),
+        ])
+        let insp = PromptBuilder.inspectionUser(
+            now: Date(),
+            goals: [],
+            roadmap: roadmap,
+            metrics: InspectionMetrics(),
+            commits: [],
+            files: [],
+            excerpts: [],
+            lookbackDays: 1
+        )
+        #expect(insp.contains(note))
+        let chat = ChatPromptBuilder.user(
+            report: InspectionReport(summary: "s", grade: "A", learningComment: "c"),
+            goals: [],
+            roadmap: roadmap,
+            history: []
+        )
+        #expect(chat.contains(note))
+    }
+
+    @MainActor
+    @Test func importPreservesItemNotes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bg-note-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = Store(fileURL: dir.appendingPathComponent("data.json"))
+        let spec = ImportSpec(
+            goals: nil,
+            roadmap: ImportRoadmapSpec(title: "R", stages: [
+                ImportStageSpec(title: "阶段一", items: [
+                    ImportItemSpec(title: "建立 EdgeComputeLab 个人学习仓库", note: " 验收标准：集成 Google Benchmark；编写浮点正确性测试 "),
+                ]),
+            ])
+        )
+        let plan = ImportMerger.makePlan(spec: spec, goals: [], roadmap: nil)
+        #expect(plan.stageAdds[0].items[0].note?.hasPrefix("验收标准") == true)
+        store.applyImportPlan(plan)
+        #expect(store.roadmap?.stages[0].items[0].note == "验收标准：集成 Google Benchmark；编写浮点正确性测试")
+
+        let spec2 = ImportSpec(
+            goals: nil,
+            roadmap: ImportRoadmapSpec(title: nil, stages: [
+                ImportStageSpec(title: "阶段一", items: [ImportItemSpec(title: "新条目", note: "备注A")]),
+            ])
+        )
+        let plan2 = ImportMerger.makePlan(spec: spec2, goals: [], roadmap: store.roadmap)
+        #expect(plan2.itemAdds[0].note == "备注A")
+        store.applyImportPlan(plan2)
+        #expect(store.roadmap?.stages[0].items.last?.note == "备注A")
+    }
 }

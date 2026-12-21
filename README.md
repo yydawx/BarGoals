@@ -7,7 +7,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue?style=flat-square)
 ![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.4.0-green?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.4.1-green?style=flat-square)
 ![Zero deps](https://img.shields.io/badge/dependencies-none-lightgrey?style=flat-square)
 
 [简体中文](#中文) · [English](#english)
@@ -71,6 +71,7 @@ flowchart LR
 ### 导入目标 / 学习路线（贴文字，LLM 抽取）
 
 设置窗口底部有输入框：把目标 / 路线图相关的文字贴进去（Markdown、大纲、随手记都行）→「让 AI 抽取」→ 预览将新增什么 →「应用导入」才写入。**按标题幂等合并**，已有进度与勾选不会被覆盖，只增不删。
+条目下的子要点 / 验收标准会保留为备注（note），在路线图展开时显示在条目下方，巡检与对话也会带上。
 
 推荐格式（任意文字都行，结构清晰抽取最稳）：
 
@@ -191,6 +192,7 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 ### Importing goals / roadmap (paste text, LLM extraction)
 
 Paste any text (Markdown, outline, free notes) into the box at the bottom of Settings → "Let AI extract" → preview the changes → "Apply import". **Idempotent merge by title**: existing progress and checkmarks are preserved; additions only.
+Sub-points and acceptance criteria under an item are kept as a note, shown under the item when the stage is expanded, and included in inspection and chat prompts.
 
 ```
 # Goals
