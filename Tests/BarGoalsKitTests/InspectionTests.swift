@@ -115,6 +115,29 @@ struct InspectionTests {
         }
     }
 
+    @Test func reportParserAcceptsSchemaDrift() throws {
+        let goal = Goal(title: "完成 InfiniTensor 先导作业", deadline: nil)
+        let roadmap = Roadmap(title: "R", stages: [
+            RoadmapStage(title: "阶段一", items: [RoadmapItem(title: "环境搭建")]),
+        ])
+        let reply = """
+        {"summary":"需要加速","recent_learning_volume":{"rating":"极低","evidence":["目标进度均为0%","没有笔记"]},
+         "risk_level":"高","key_risks":["时间紧"],
+         "goal_progress_advice":[{"goal":"完成 InfiniTensor 先导作业","progress":"60%","advice":"每天记录"}],
+         "roadmap_updates":[{"stage":"阶段一","item":"环境搭建","done":"true"}]}
+        """
+        let parsed = try ReportParser.parse(reply, goals: [goal], roadmap: roadmap)
+        #expect(parsed.summary == "需要加速")
+        #expect(parsed.grade == "极低")
+        #expect(parsed.comment == "目标进度均为0%；没有笔记")
+        #expect(parsed.findings == ["时间紧"])
+        #expect(parsed.goalSuggestions.count == 1)
+        #expect(parsed.goalSuggestions.first?.suggestedProgress == 0.6)
+        #expect(parsed.goalSuggestions.first?.reason == "每天记录")
+        #expect(parsed.roadmapSuggestions.count == 1)
+        #expect(parsed.roadmapSuggestions.first?.suggestedDone == true)
+    }
+
     @Test func titleMatchNormalizes() {
         let titles = ["完成 K230 PR", "通过科目三"]
         #expect(TitleMatch.index(of: "完成k230 pr", in: titles) == 0)

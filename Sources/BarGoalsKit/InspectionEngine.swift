@@ -217,8 +217,9 @@ public enum PromptBuilder {
         4. 若某个现有目标确有进展，可给出建议进度（goal_updates：goal 必须原样使用「现有目标」中的标题，suggested_progress 为 0-1 小数，reason 不超过 50 字）；没有进展就不要给。
         5. 若学习路线中有条目看起来已完成/未完成，可给出 roadmap_updates（stage/item 原样使用路线图中标题，suggested_done 为 true/false，reason 不超过 50 字）；没有就留空数组。
 
-        ## 输出 JSON 格式（只输出该 JSON）
+        ## 输出 JSON 格式（只输出该 JSON，严格使用下列字段名与类型，不要添加额外字段）
         {"summary":"...","learning_volume":{"grade":"B","comment":"..."},"findings":["..."],"goal_updates":[{"goal":"...","suggested_progress":0.6,"reason":"..."}],"roadmap_updates":[{"stage":"...","item":"...","suggested_done":true,"reason":"..."}]}
+        注意：suggested_progress 必须是 0 到 1 的小数（不要写成百分比或字符串）；suggested_done 必须是 true/false。
         """
         return out
     }
@@ -236,45 +237,6 @@ public struct ParsedReport: Equatable {
 }
 
 public enum ReportParser {
-    private struct Learning: Decodable {
-        var grade: String?
-        var comment: String?
-
-        enum CodingKeys: String, CodingKey { case grade, comment }
-
-        init(from decoder: Decoder) throws {
-            if let single = try? decoder.singleValueContainer(), let s = try? single.decode(String.self) {
-                grade = ""
-                comment = s
-                return
-            }
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            grade = try c.decodeIfPresent(String.self, forKey: .grade)
-            comment = try c.decodeIfPresent(String.self, forKey: .comment)
-        }
-    }
-
-    private struct GoalUpdate: Decodable {
-        var goal: String?
-        var suggestedProgress: Double?
-        var reason: String?
-    }
-
-    private struct RoadmapUpdate: Decodable {
-        var stage: String?
-        var item: String?
-        var suggestedDone: Bool?
-        var reason: String?
-    }
-
-    private struct DTO: Decodable {
-        var summary: String?
-        var learningVolume: Learning?
-        var findings: [String]?
-        var goalUpdates: [GoalUpdate]?
-        var roadmapUpdates: [RoadmapUpdate]?
-    }
-
     public static func stripFences(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let start = trimmed.range(of: "```") {
@@ -292,61 +254,144 @@ public enum ReportParser {
         return trimmed
     }
 
+    // MARK: lenient value helpers
+
+    private static func stringValue(_ any: Any?) -> String? {
+        switch any {
+        case let s as String:
+            return s
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            return n.stringValue
+        default:
+            return nil
+        }
+    }
+
+    private static func doubleValue(_ any: Any?) -> Double? {
+        switch any {
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            return n.doubleValue
+        case let s as String:
+            let cleaned = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "%", with: "")
+            return Double(cleaned)
+        default:
+            return nil
+        }
+    }
+
+    private static func boolValue(_ any: Any?) -> Bool? {
+        switch any {
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue }
+            return n.doubleValue != 0
+        case let s as String:
+            switch s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "yes", "1", "done", "已完成": return true
+            case "false", "no", "0", "undone", "未完成": return false
+            default: return nil
+            }
+        default:
+            return nil
+        }
+    }
+
+    private static func stringList(_ any: Any?) -> [String] {
+        guard let any else { return [] }
+        if let s = stringValue(any) { return [s] }
+        guard let array = any as? [Any] else { return [] }
+        return array.compactMap { item in
+            if let s = stringValue(item) { return s }
+            if let dict = item as? [String: Any] {
+                let parts = dict.values.compactMap { stringValue($0) }.filter { !$0.isEmpty }
+                return parts.isEmpty ? nil : parts.joined(separator: "：")
+            }
+            return nil
+        }
+    }
+
     public static func parse(_ text: String, goals: [Goal], roadmap: Roadmap?) throws -> ParsedReport {
         let cleaned = stripFences(text)
-        guard let data = cleaned.data(using: .utf8) else {
-            throw InspectorError.invalidJSON(String(cleaned.prefix(200)))
-        }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let dto: DTO
-        do {
-            dto = try decoder.decode(DTO.self, from: data)
-        } catch {
+        guard let data = cleaned.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let root = obj as? [String: Any] else {
             throw InspectorError.invalidJSON(String(cleaned.prefix(200)))
         }
 
-        let goalTitles = goals.map(\.title)
+        let summary = (stringValue(root["summary"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var grade = ""
+        var comment = ""
+        if let lv = (root["learning_volume"] as? [String: Any]) ?? (root["recent_learning_volume"] as? [String: Any]) {
+            grade = stringValue(lv["grade"]) ?? stringValue(lv["rating"]) ?? stringValue(lv["level"]) ?? ""
+            comment = stringValue(lv["comment"]) ?? ""
+            if comment.isEmpty, let evidence = lv["evidence"] {
+                comment = stringList(evidence).joined(separator: "；")
+            }
+        } else if let lvText = stringValue(root["learning_volume"]) {
+            comment = lvText
+        }
+        grade = grade.trimmingCharacters(in: .whitespacesAndNewlines)
+        comment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let rawFindings = root["findings"] ?? root["suggestions"] ?? root["observations"] ?? root["key_risks"]
+        let findings = stringList(rawFindings)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .prefix(5)
+
         var goalSuggestions: [GoalSuggestion] = []
-        for u in dto.goalUpdates ?? [] {
-            guard let raw = u.goal, let progress = u.suggestedProgress else { continue }
-            guard let idx = TitleMatch.index(of: raw, in: goalTitles) else { continue }
-            let clamped = min(max(progress, 0), 1)
+        let goalTitles = goals.map(\.title)
+        let goalArrays: [Any] = (root["goal_updates"] as? [Any] ?? []) + (root["goal_progress_advice"] as? [Any] ?? [])
+        for case let item as [String: Any] in goalArrays {
+            let title = stringValue(item["goal"]) ?? stringValue(item["title"]) ?? stringValue(item["goal_title"]) ?? ""
+            guard let idx = TitleMatch.index(of: title, in: goalTitles) else { continue }
+            guard let raw = doubleValue(item["suggested_progress"])
+                ?? doubleValue(item["progress"])
+                ?? doubleValue(item["suggestedProgress"])
+                ?? doubleValue(item["percent"]) else { continue }
+            var value = raw
+            if value > 1.0 {
+                // 容忍写成百分数（如 60 / "60%"）；1 到 2 之间视为小数略微越界，直接夹到 1
+                value = value <= 2.0 ? 1.0 : value / 100.0
+            }
+            let clamped = min(max(value, 0), 1)
             let snapped = (clamped * 20).rounded() / 20
+            let reason = (stringValue(item["reason"]) ?? stringValue(item["advice"]) ?? stringValue(item["comment"]) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if goalSuggestions.contains(where: { $0.goalID == goals[idx].id }) { continue }
             goalSuggestions.append(GoalSuggestion(
                 goalID: goals[idx].id,
                 goalTitle: goals[idx].title,
                 suggestedProgress: snapped,
-                reason: (u.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                reason: reason
             ))
         }
 
         var roadmapSuggestions: [RoadmapSuggestion] = []
         if let roadmap {
             let stageTitles = roadmap.stages.map(\.title)
-            for u in dto.roadmapUpdates ?? [] {
-                guard let stageRaw = u.stage, let itemRaw = u.item else { continue }
+            for case let item as [String: Any] in (root["roadmap_updates"] as? [Any] ?? []) {
+                let stageRaw = stringValue(item["stage"]) ?? stringValue(item["stage_title"]) ?? ""
+                let itemRaw = stringValue(item["item"]) ?? stringValue(item["item_title"]) ?? stringValue(item["title"]) ?? ""
                 guard let si = TitleMatch.index(of: stageRaw, in: stageTitles) else { continue }
                 let stage = roadmap.stages[si]
-                let itemTitles = stage.items.map(\.title)
-                guard let ii = TitleMatch.index(of: itemRaw, in: itemTitles) else { continue }
+                guard let ii = TitleMatch.index(of: itemRaw, in: stage.items.map(\.title)) else { continue }
+                let done = boolValue(item["suggested_done"]) ?? boolValue(item["done"]) ?? true
+                let reason = (stringValue(item["reason"]) ?? stringValue(item["advice"]) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if roadmapSuggestions.contains(where: { $0.itemID == stage.items[ii].id }) { continue }
                 roadmapSuggestions.append(RoadmapSuggestion(
                     stageTitle: stage.title,
                     itemTitle: stage.items[ii].title,
                     itemID: stage.items[ii].id,
-                    suggestedDone: u.suggestedDone ?? true,
-                    reason: (u.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    suggestedDone: done,
+                    reason: reason
                 ))
             }
         }
-
-        let summary = (dto.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let grade = (dto.learningVolume?.grade ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let comment = (dto.learningVolume?.comment ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let findings = (dto.findings ?? [])
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .prefix(5)
 
         return ParsedReport(
             summary: summary.isEmpty ? "（模型未给出总结）" : summary,
