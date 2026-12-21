@@ -42,11 +42,11 @@ public struct SettingsView: View {
                 }
             }
 
-            Section("巡检资料位置（链接或本地路径）") {
-                TextField("如 https://github.com/owner/repo · https://cnb.cool/x/y · ~/notes", text: $draft.repo)
+            Section("巡检资料位置") {
+                TextField("本地目录或 URL 链接", text: $draft.repo)
                 TextField("分支", text: $draft.branch)
-                TextField("子目录（可选，留空 = 全部）", text: $draft.notesPath)
-                SecureField("Token（可选：GitHub 私有库/避免限流；公开仓库、CNB、本地目录可留空）", text: $draft.githubToken)
+                TextField("子目录（可选）", text: $draft.notesPath)
+                SecureField("Token（可选）", text: $draft.githubToken)
                 HStack(spacing: 8) {
                     Button("测试资料源连接") {
                         githubStatus = "测试中…"
