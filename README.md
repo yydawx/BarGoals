@@ -12,9 +12,18 @@
 
 [简体中文](#中文) · [English](#english)
 
-<img src="docs/screenshots/panel.png" width="330" alt="BarGoals 主面板">
-
 </div>
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/panel.png" width="320" alt="待办"><br><sub><b>待办</b> · 快速添加 / 完成历史与统计 / AI 规划入口</sub></td>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/focus.png" width="320" alt="专注"><br><sub><b>专注</b> · 实时走秒与今日合计 / 历史记录与统计</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/plan.png" width="320" alt="AI 规划"><br><sub><b>AI 规划今日待办</b> · 空闲小时 + 提示词 → 勾选审核 → 导入</sub></td>
+    <td align="center" valign="top" width="50%"><img src="docs/screenshots/roadmap.png" width="320" alt="学习路线"><br><sub><b>学习路线</b> · 阶段进度条，展开勾选条目</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -37,8 +46,6 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
 - **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
 - 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
-
-<img src="docs/screenshots/focus.png" width="250" alt="专注计时"> <img src="docs/screenshots/plan.png" width="250" alt="AI 规划今日待办"> <img src="docs/screenshots/roadmap.png" width="250" alt="学习路线">
 
 ### AI 巡检是怎么工作的
 
