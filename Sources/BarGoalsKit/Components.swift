@@ -1,0 +1,159 @@
+import SwiftUI
+
+enum LayoutMetrics {
+    static let width: CGFloat = 340
+    static let maxScrollHeight: CGFloat = 520
+    static let headerHeight: CGFloat = 52
+    static let footerHeight: CGFloat = 34
+    static let hPad: CGFloat = 14
+    static let todoRowHeight: CGFloat = 28
+    static let doneRowHeight: CGFloat = 24
+    static let goalCardHeight: CGFloat = 64
+    static let goalCardSpacing: CGFloat = 8
+    static let goalFormHeight: CGFloat = 84
+}
+
+struct TodoRow: View {
+    let todo: Todo
+    let carryLabel: String?
+    let rowHeight: CGFloat
+    let onToggle: () -> Void
+    let onDelete: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onToggle) {
+                Image(systemName: todo.isDone ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15))
+                    .foregroundStyle(todo.isDone ? Color.accentColor : Color.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(todo.isDone ? "标为未完成" : "标为已完成")
+            .accessibilityLabel(todo.isDone ? "标为未完成" : "标为已完成")
+
+            Text(todo.title)
+                .font(.system(size: 13))
+                .strikethrough(todo.isDone, color: .secondary)
+                .foregroundStyle(todo.isDone ? Color.secondary : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if let carryLabel {
+                Text(carryLabel)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            Spacer(minLength: 4)
+
+            if hovering {
+                Button(action: onDelete) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("删除待办")
+                .accessibilityLabel("删除待办")
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: rowHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hovering ? Color.primary.opacity(0.05) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("删除", role: .destructive, action: onDelete)
+        }
+    }
+}
+
+struct GoalCard: View {
+    let goal: Goal
+    let onProgress: (Double) -> Void
+    let onDelete: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(goal.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let badge {
+                    Text(badge.text)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(badge.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                if hovering {
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16, height: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("删除目标")
+                    .accessibilityLabel("删除目标")
+                }
+            }
+            HStack(spacing: 8) {
+                Slider(
+                    value: Binding(get: { goal.progress }, set: { onProgress($0) }),
+                    in: 0...1
+                )
+                .controlSize(.small)
+                .tint(goal.progress >= 1 ? Color.green : Color.accentColor)
+                .accessibilityLabel("目标进度")
+
+                Text("\(Int((goal.progress * 100).rounded()))%")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("删除", role: .destructive, action: onDelete)
+        }
+    }
+
+    private var badge: (text: String, color: Color)? {
+        guard let deadline = goal.deadline else { return nil }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: Date()),
+            to: calendar.startOfDay(for: deadline)
+        ).day ?? 0
+        if days > 1 { return ("剩 \(days) 天", Color.secondary) }
+        if days == 1 { return ("明天截止", Color.orange) }
+        if days == 0 { return ("今天截止", Color.orange) }
+        return ("逾期 \(-days) 天", Color.red)
+    }
+}
