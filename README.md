@@ -1,82 +1,246 @@
+<div align="center">
+
 # BarGoals
 
-macOS 菜单栏小应用：点击顶部常驻图标，弹出一个仿 Wi-Fi 风格的面板（不跳转窗口），管理「今天的待办」「近期目标」「学习路线」，并用 DeepSeek 对 GitHub 笔记仓库做定时 AI 巡检。
+**常驻菜单栏的待办 · 专注计时 · 目标 · 学习路线 · AI 巡检**
+*A tiny native macOS menu bar app for daily todos, focus timer, goals, learning roadmap — with scheduled AI review of your GitHub notes.*
 
-## 功能
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue?style=flat-square)
+![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.3.1-green?style=flat-square)
+![Zero deps](https://img.shields.io/badge/dependencies-none-lightgrey?style=flat-square)
 
-- 菜单栏常驻图标（`checklist`），旁边显示未完成待办数量
-- 点击弹出面板，顶部导航栏切换 5 个独立页面（记住上次所在页）：
-  - **待办**：输入框回车快速添加今天待办；点击圆圈完成/取消；未完成的顺延显示（带「昨天」或日期标记），更早完成的自动隐藏。底部两个入口：
-    - **完成历史与统计 ›**：今日/本周/本月/累计完成数、近 7 天完成柱状图、全部已完成待办列表（可删除）
-    - **✦ AI 规划今日待办 ›**：填「今日空闲小时数」（支持小数，如 1.5）+ 可选提示词（留空用默认策略：优先临近截止目标与路线图未完成条目），DeepSeek 结合目标/路线图/已有待办规划 2-8 条（带预计时长与理由）→ 勾选审核 → 「导入所选 N 项」加入今天的待办
-  - **专注**：开始/停止计时；大字显示「专注中」实时走秒或今日合计；今日次数/合计；底部「历史记录与统计 ›」进入子页（今日/本周/本月/累计统计 + 近 7 天柱状图 + 全部记录，可 ✎ 修改起止时间（日期+时分选择器+秒）/ × 删除）；计时中状态持久化，重启 App 不断档
-  - **目标**：标题、截止倒计时（逾期标红）、滑块调进度、悬停删除；点 `+` 添加（可选截止日期）
-  - **路线图**：阶段进度条，点阶段展开/收起条目并勾选
-  - **巡检**：AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点击打开报告窗口；「立即巡检」
-- 面板 footer：设置（齿轮）与 `⋯` 菜单（显示数据文件、退出）
-- 两个附加窗口：**AI 巡检报告**（全文 + 逐条「应用/忽略」建议 + 立即巡检）与**设置**
+[简体中文](#中文) · [English](#english)
 
-### AI 巡检（DeepSeek + GitHub 笔记仓库）
+<img src="docs/screenshots/panel.png" width="330" alt="BarGoals 主面板">
 
-- 每天固定时刻（默认 22:30，可在设置里改）自动巡检；启动时若已过点会补跑；断网/睡眠后同样补跑
-- 只统计**增量**：本地记录上次巡检到的 commit SHA，下次用 GitHub compare 取差异；首次巡检回看 7 天
-- 客观数字由程序计算（提交数、活跃天数、增删行数、变更文件与目录分布），主观评价交给 DeepSeek（JSON 模式）：
-  - 一句话总结、学习量等级（A/B/C/D）+ 评语、0-5 条观察/建议
-  - 对每个现有目标给出建议进度（匹配失败或没进展则不给）
-  - 对学习路线条目给出「建议已完成/未完成」
-- **所有 AI 建议都不会自动改数据**：在报告窗口里逐条点「应用」才生效
-- 送 LLM 的内容有上限：提交/文件列表各最多 60 条、最多 12 个文件片段（每个 30 行、1600 字符）
-- Prompt 模板可外置覆盖：把自定义 system prompt 写到 `~/Library/Application Support/BarGoals/prompt.md` 即生效，无需重新编译
+</div>
 
-### 导入目标 / 学习路线（贴文字，LLM 自由格式抽取）
+---
 
-- 设置窗口底部有输入框：把目标/路线图相关的文字（Markdown、大纲、随手记都行）贴进去 → 「让 AI 抽取」→ DeepSeek 抽成结构化 goals + roadmap（阶段 → 条目）→ **先显示预览** → 「应用导入」才写入（不依赖 GitHub 仓库）
-- 按标题幂等合并：已存在的目标/阶段/条目不会重复创建；已有进度、完成勾选不会被覆盖；已有阶段可以追加新条目
+## 中文
 
-## 配置文件与数据
+### 这是什么
 
-都在 `~/Library/Application Support/BarGoals/`：
+BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹出面板 + Swift Package，**零第三方依赖**，一个二进制搞定。点一下菜单栏图标就弹出一块 340pt 宽的小面板——不跳窗口、不打断心流，管理今天的一切。
 
-| 文件 | 说明 |
-| --- | --- |
-| `data.json` | 待办 / 目标 / 学习路线 |
-| `config.json` | 仓库、分支、巡检时间、DeepSeek base_url/model/key、GitHub token（权限 600，含密钥注意勿分享） |
-| `state.json` | 巡检检查点（lastCheckedSHA）与最近巡检/导入时间 |
-| `reports/<uuid>.json` | 历史巡检报告（保留最近 20 份） |
-| `prompt.md` | 可选：覆盖巡检 system prompt |
+### 功能
 
-## 构建与运行
+顶部导航栏切换 5 个页面（记住上次停留的页，内容超高自动滚动）：
 
-```sh
-make test      # 单元测试
-make app       # 组装 dist/BarGoals.app（ad-hoc 签名）
-make run       # 构建并启动
-make install   # 可选：装到 /Applications，之后可在 系统设置 → 通用 → 登录项 开启开机自启
+- **待办** — 回车快速添加今天要做的事；点圆圈完成/取消；没做完的自动顺延（带「昨天」或日期标记），以前完成的自动隐藏。底部两个子页入口：
+  - **完成历史与统计**：今日 / 本周 / 本月 / 累计完成数、近 7 天完成柱状图、全部已完成待办列表（可删除）
+  - **AI 规划今日待办**：填「今日空闲小时数」（支持小数）+ 可选提示词（留空用默认策略），DeepSeek 结合目标 / 路线图 / 已有待办规划 2–8 条（带预计时长与理由）→ 勾选审核 → 导入所选
+- **专注** — 开始 / 停止计时，大字实时走秒；今日次数与合计；计时中状态持久化（重启不断档）。「历史记录与统计 ›」子页：今日 / 本周 / 本月 / 累计 + 近 7 天柱状图 + 全部记录，✎ 可修改**起止时间（日期 + 时分 + 秒）**、× 删除
+- **目标** — 标题、截止倒计时（逾期标红）、拖动滑块调进度（5% 步进）、悬停删除；`+` 添加（可选截止日期）
+- **路线图** — 学习路线：阶段进度条 + 完成计数，点开阶段勾选条目
+- **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
+- **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
+- 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
+
+<img src="docs/screenshots/focus.png" width="250" alt="专注计时"> <img src="docs/screenshots/plan.png" width="250" alt="AI 规划今日待办"> <img src="docs/screenshots/roadmap.png" width="250" alt="学习路线">
+
+### AI 巡检是怎么工作的
+
+- 每天固定时刻（默认 22:30，可改）自动巡检；启动时若已过点会补跑；断网 / 睡眠后同样补跑
+- **只取增量**：本地记录上次巡检到的 commit SHA，下次用 GitHub compare 取差异；首次巡检回看 7 天
+- **客观数字代码算**（提交数、活跃天数、增删行数、变更文件与目录分布），**主观评价交给 DeepSeek**（JSON 模式）：一句话总结、学习量等级（A/B/C/D）+ 评语、0–5 条建议、每个目标的建议进度、路线图条目的建议完成
+- 送给 LLM 的上下文有上限：提交 / 文件列表各最多 60 条，最多 12 个文件片段（各 30 行、1600 字符）
+- 历史报告存 `reports/`（保留最近 20 份）；system prompt 可用 `prompt.md` 外置覆盖，调 prompt 不用重新编译
+
+```mermaid
+flowchart LR
+    A[(GitHub 笔记仓库)] -->|compare 增量<br/>commits + files| B[客观指标<br/>提交 / 活跃天 / 行数]
+    A -->|文件片段截断| C[上下文组装]
+    B --> C
+    D[目标 · 路线图 · 待办] --> C
+    C -->|JSON 模式| E[DeepSeek]
+    E --> F[巡检报告<br/>总结 · 学习量 · 建议]
+    F -->|人工确认「应用」| D
 ```
+
+### 导入目标 / 学习路线（贴文字，LLM 抽取）
+
+设置窗口底部有输入框：把目标 / 路线图相关的文字贴进去（Markdown、大纲、随手记都行）→「让 AI 抽取」→ 预览将新增什么 →「应用导入」才写入。**按标题幂等合并**，已有进度与勾选不会被覆盖，只增不删。
+
+推荐格式（任意文字都行，结构清晰抽取最稳）：
+
+```markdown
+# 目标
+- 完成 K230 板卡 PR，截止 2027-01-15
+- 通过科目三
+
+# 学习路线：Zephyr RTOS 入门
+## 阶段一：基础
+- 环境搭建
+- 编译 hello world
+## 阶段二：驱动
+- GPIO 点灯
+- UART 驱动
+```
+
+### 快速开始
 
 要求：macOS 14+，Xcode Command Line Tools（Swift 5.9+，无需完整 Xcode）。
 
-## 调试 CLI（bargoals-harness）
+```sh
+make test      # 单元测试（Swift Testing）
+make app       # 组装 dist/BarGoals.app（ad-hoc 签名）
+make run       # 构建并启动
+make install   # 可选：拷到 /Applications（之后可在 系统设置 → 通用 → 登录项 开启自启）
+```
 
-与 App 共享同一份配置/数据文件，可在终端调试巡检与导入：
+首次使用：面板右下角齿轮 → 填 DeepSeek API Key（默认模型 `deepseek-flash`）与 GitHub 仓库 → 点「测试连接」→ 保存。
+
+### 配置（`config.json`）
+
+位于 `~/Library/Application Support/BarGoals/config.json`（权限 600，含密钥勿分享）。可手改，App 每 30 秒的定时检查和设置窗口打开时都会从磁盘重读。
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `repo` | `""` | GitHub 笔记仓库 `owner/name` |
+| `branch` | `main` | 分支 |
+| `notesPath` | `""` | 笔记子目录过滤（留空 = 全仓库） |
+| `githubToken` | `""` | PAT；私有库必需，公开库也建议填（避免匿名限流） |
+| `inspectHour` / `inspectMinute` | `22` / `30` | 每日巡检时刻 |
+| `llmBaseURL` | `https://api.deepseek.com` | OpenAI 兼容 API 地址 |
+| `llmModel` | `deepseek-flash` | 模型名 |
+| `llmAPIKey` | `""` | DeepSeek API Key |
+| `maxFileExcerpts` | `12` | 每次最多附带多少个文件片段 |
+| `excerptLines` | `30` | 每个片段最多行数 |
+| `lookbackDays` | `7` | 首次巡检回看天数 |
+
+### 数据文件（`~/Library/Application Support/BarGoals/`）
+
+| 文件 | 内容 |
+| --- | --- |
+| `data.json` | 待办 / 目标 / 路线图 / 专注记录 / 计时中状态 |
+| `config.json` | 配置（见上） |
+| `state.json` | 巡检检查点（`lastCheckedSHA`）与最近巡检时间 |
+| `reports/<uuid>.json` | 历史巡检报告（保留最近 20 份） |
+| `prompt.md` | 可选：覆盖巡检 system prompt |
+
+### 调试 CLI（`bargoals-harness`）
+
+与 App 共享同一份配置 / 数据文件，方便在终端调试：
 
 ```sh
-swift run bargoals-harness doctor                 # 检查配置与连通性
-swift run bargoals-harness inspect --dry-run      # 只打印将发给 LLM 的 prompt（不消耗 token）
-swift run bargoals-harness inspect                # 跑一次真实巡检并保存报告
-swift run bargoals-harness import roadmap.md          # 预览导入（调 LLM 但不写入）
-swift run bargoals-harness import roadmap.md --apply  # 应用导入（也可用 stdin 传入文字）
-swift run bargoals-harness show-report            # 打印最近一份报告 JSON
+swift run bargoals-harness doctor                     # 检查配置与连通性
+swift run bargoals-harness inspect --dry-run          # 只打印将发给 LLM 的 prompt（不耗 token）
+swift run bargoals-harness inspect                    # 跑一次真实巡检并保存报告
+swift run bargoals-harness import roadmap.md          # 预览导入（调 LLM 但不写入；不传文件读 stdin）
+swift run bargoals-harness import roadmap.md --apply  # 应用导入
+swift run bargoals-harness show-report                # 打印最近一份报告 JSON
 ```
 
-## 项目结构
+### 项目结构
 
 ```
-Sources/BarGoalsKit/       模型、Store（JSON 持久化）、ContentView 等界面、
-                           Config/GitHubClient/LLMClient/InspectorEngine/ImportEngine/Coordinator
+Sources/BarGoalsKit/       模型与 Store（JSON 持久化）、ContentView 及界面、
+                           Config / GitHubClient / LLMClient / InspectorEngine /
+                           ImportEngine / TodoPlanner / Coordinator
 Sources/BarGoals/          @main 菜单栏入口（MenuBarExtra + Window + Settings）
-Sources/bargoals-harness/  巡检/导入调试 CLI
-Tests/BarGoalsKitTests/    Store 与巡检/导入/调度单元测试
+Sources/bargoals-harness/  巡检 / 导入调试 CLI
+Tests/BarGoalsKitTests/    29 个单元测试（Store、巡检、导入合并、调度、专注、规划）
 Resources/Info.plist       LSUIElement=true（不占 Dock）
-scripts/build-app.sh       打包 .app 并签名
+scripts/build-app.sh       打包 .app 并 ad-hoc 签名
+docs/screenshots/          README 截图（离屏渲染生成）
+```
+
+---
+
+## English
+
+### What is this
+
+BarGoals is a native macOS menu bar app built with SwiftUI `MenuBarExtra` as a pure Swift Package — **zero third-party dependencies**. Click the menu bar icon and a 340pt-wide popover appears: no window switching, no flow interruption. Everything about your day, one click away.
+
+### Features
+
+A top nav bar switches between 5 pages (last page remembered; content scrolls when taller than 520pt):
+
+- **Todos** — quick-add with Enter, check/uncheck, unfinished items roll over (tagged "yesterday" or by date), older completed ones hide automatically. Two sub-page entries at the bottom:
+  - **Completion history & stats**: today / this week / this month / all-time counts, last-7-day bar chart, list of all completed todos (deletable)
+  - **AI plan today's todos**: enter free hours (decimals OK) + optional prompt (default strategy if empty); DeepSeek plans 2–8 items with estimated minutes and reasons from your goals / roadmap / existing todos → review & toggle → import selected
+- **Focus** — start/stop timer with big live readout; today's count & total; running state persists across restarts. "History & stats ›" sub-page: today / week / month / total + 7-day chart + all sessions; ✎ edits **start/end time (date + hour:minute + seconds)**, × deletes
+- **Goals** — title, deadline countdown (overdue in red), slider progress (5% steps), hover delete; `+` to add (optional deadline)
+- **Roadmap** — learning roadmap with per-stage progress bars; expand a stage to check off items
+- **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"
+- **AI suggestions never auto-apply**: each goal-progress / roadmap-item suggestion must be explicitly applied or ignored in the report window
+- Menu bar label shows remaining todo count; footer gear opens Settings, `⋯` reveals the data file or quits
+
+### How AI inspection works
+
+- Runs daily at a fixed time (default 22:30, configurable); catches up on launch if overdue; resumes after sleep/offline
+- **Incremental only**: stores the last inspected commit SHA and diffs with GitHub compare; first run looks back 7 days
+- **Objective metrics computed in code** (commits, active days, added/deleted lines, changed files & top paths); **qualitative review by DeepSeek** (JSON mode): one-line summary, learning-volume grade (A/B/C/D) + comment, 0–5 findings, suggested goal progress, suggested roadmap item completion
+- Bounded context: up to 60 commits, 60 files, 12 file excerpts (30 lines / 1600 chars each)
+- Reports kept in `reports/` (latest 20); override the system prompt via `prompt.md` without rebuilding
+
+### Importing goals / roadmap (paste text, LLM extraction)
+
+Paste any text (Markdown, outline, free notes) into the box at the bottom of Settings → "Let AI extract" → preview the changes → "Apply import". **Idempotent merge by title**: existing progress and checkmarks are preserved; additions only.
+
+```
+# Goals
+- Finish K230 board PR, due 2027-01-15
+- Pass driving test
+
+# Roadmap: Zephyr RTOS basics
+## Stage 1: Foundations
+- Set up toolchain
+- Build hello world
+## Stage 2: Drivers
+- GPIO blink
+- UART driver
+```
+
+### Quick start
+
+Requirements: macOS 14+, Xcode Command Line Tools (Swift 5.9+, full Xcode not needed).
+
+```sh
+make test      # unit tests (Swift Testing)
+make app       # build & assemble dist/BarGoals.app (ad-hoc signed)
+make run       # build and launch
+make install   # optional: copy to /Applications (then enable in Login Items)
+```
+
+First run: gear icon in the popover footer → enter your DeepSeek API key (default model `deepseek-flash`) and GitHub repo → "Test connection" → Save.
+
+### Data files (`~/Library/Application Support/BarGoals/`)
+
+| File | Contents |
+| --- | --- |
+| `data.json` | todos / goals / roadmap / focus sessions / running timer |
+| `config.json` | configuration (permissions 600; contains secrets) |
+| `state.json` | inspection checkpoint (`lastCheckedSHA`) & last run time |
+| `reports/<uuid>.json` | inspection reports (latest 20 kept) |
+| `prompt.md` | optional system-prompt override for inspection |
+
+### Debug CLI (`bargoals-harness`)
+
+Shares config/data with the app:
+
+```sh
+swift run bargoals-harness doctor                     # check config & connectivity
+swift run bargoals-harness inspect --dry-run          # print the exact LLM prompt, no tokens spent
+swift run bargoals-harness inspect                    # run a real inspection and save the report
+swift run bargoals-harness import roadmap.md          # preview-only import (reads stdin if no file)
+swift run bargoals-harness import roadmap.md --apply  # apply the import
+swift run bargoals-harness show-report                # print latest report JSON
+```
+
+### Project layout
+
+```
+Sources/BarGoalsKit/       models & Store (JSON persistence), views, Config,
+                           GitHubClient / LLMClient / InspectorEngine /
+                           ImportEngine / TodoPlanner / Coordinator
+Sources/BarGoals/          @main menu bar entry (MenuBarExtra + Window + Settings)
+Sources/bargoals-harness/  inspection/import debug CLI
+Tests/BarGoalsKitTests/    29 unit tests (store, inspection, import merge, scheduler, focus, planner)
+Resources/Info.plist       LSUIElement=true (no Dock icon)
+scripts/build-app.sh       bundle .app and ad-hoc sign
+docs/screenshots/          README screenshots (rendered offscreen)
 ```
