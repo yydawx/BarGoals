@@ -378,5 +378,24 @@ struct InspectionTests {
         #expect(plan2.itemAdds[0].note == "备注A")
         store.applyImportPlan(plan2)
         #expect(store.roadmap?.stages[0].items.last?.note == "备注A")
+
+        // 已有条目无 note：重导时带上 note → 更新备注而非新建
+        let spec3 = ImportSpec(
+            goals: nil,
+            roadmap: ImportRoadmapSpec(title: nil, stages: [
+                ImportStageSpec(title: "阶段一", items: [ImportItemSpec(title: "新条目", note: "补充验收标准")]),
+            ])
+        )
+        let plan3 = ImportMerger.makePlan(spec: spec3, goals: [], roadmap: store.roadmap)
+        #expect(plan3.itemAdds.isEmpty)
+        #expect(plan3.itemNoteUpdates.count == 1)
+        #expect(plan3.itemNoteUpdates[0].note == "补充验收标准")
+        store.applyImportPlan(plan3)
+        #expect(store.roadmap?.stages[0].items.count == 2)
+        #expect(store.roadmap?.stages[0].items.last?.note == "补充验收标准")
+
+        // 相同 note 再导入：无变化
+        let plan4 = ImportMerger.makePlan(spec: spec3, goals: [], roadmap: store.roadmap)
+        #expect(!plan4.hasChanges)
     }
 }

@@ -73,7 +73,7 @@ public enum ImportPromptBuilder {
         - 尽量使用原文表述，标题要简洁。
         - deadline 用 "YYYY-MM-DD" 或 null（无法确定时）。
         - 文档里没有路线图就省略 roadmap 字段；没有目标就给空数组。
-        - 已有目标/阶段/条目不要重复输出。
+        - 已有目标/阶段/条目不要重复创建；但如果文档为某个已有条目提供了子要点、验收标准等补充说明，可以照常输出该条目并带上 note（只会更新它的备注）。
         - 条目下的子要点、验收标准、补充说明等细节放进该条目的 note 字段（一段文本），不要拆成同级条目或丢弃；没有就省略。
 
         ## 输出 JSON 格式（只输出该 JSON）
@@ -127,18 +127,26 @@ public struct ImportItemAdd: Equatable {
     }
 }
 
+public struct ItemNoteUpdate: Equatable {
+    public var itemID: UUID
+    public var stageTitle: String
+    public var itemTitle: String
+    public var note: String
+}
+
 public struct ImportPlan: Equatable {
     public var goalAdds: [ImportGoalDraft] = []
     public var goalDeadlineUpdates: [GoalDeadlineUpdate] = []
     public var roadmapTitleChange: String? = nil
     public var stageAdds: [ImportStageDraft] = []
     public var itemAdds: [ImportItemAdd] = []
+    public var itemNoteUpdates: [ItemNoteUpdate] = []
     public var summaryLines: [String] = []
 
     public init() {}
 
     public var hasChanges: Bool {
-        !(goalAdds.isEmpty && goalDeadlineUpdates.isEmpty && roadmapTitleChange == nil && stageAdds.isEmpty && itemAdds.isEmpty)
+        !(goalAdds.isEmpty && goalDeadlineUpdates.isEmpty && roadmapTitleChange == nil && stageAdds.isEmpty && itemAdds.isEmpty && itemNoteUpdates.isEmpty)
     }
 }
 
@@ -209,7 +217,19 @@ public enum ImportMerger {
                     for item in st.items ?? [] {
                         let itemTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !itemTitle.isEmpty else { continue }
-                        if TitleMatch.index(of: itemTitle, in: existingItems) != nil { continue }
+                        if let idx = TitleMatch.index(of: itemTitle, in: existingItems) {
+                            let existing = existingStage.items[idx]
+                            if let note = cleanNote(item.note), existing.note != note,
+                               !plan.itemNoteUpdates.contains(where: { $0.itemID == existing.id }) {
+                                plan.itemNoteUpdates.append(ItemNoteUpdate(
+                                    itemID: existing.id,
+                                    stageTitle: existingStage.title,
+                                    itemTitle: existing.title,
+                                    note: note
+                                ))
+                            }
+                            continue
+                        }
                         if plan.itemAdds.contains(where: { $0.stageID == existingStage.id && TitleMatch.normalize($0.title) == TitleMatch.normalize(itemTitle) }) { continue }
                         plan.itemAdds.append(ImportItemAdd(stageID: existingStage.id, stageTitle: existingStage.title, title: itemTitle, note: cleanNote(item.note)))
                     }
@@ -253,6 +273,9 @@ public enum ImportMerger {
                 .map { "「\($0.key)」+\($0.value.count) 条：\($0.value.map(\.title).joined(separator: "、"))" }
                 .sorted()
             lines.append("新增条目：\(grouped.joined(separator: "；"))")
+        }
+        if !plan.itemNoteUpdates.isEmpty {
+            lines.append("更新条目备注：\(plan.itemNoteUpdates.map(\.itemTitle).joined(separator: "、"))")
         }
         if lines.isEmpty { lines.append("没有需要导入的变化") }
         plan.summaryLines = lines

@@ -238,6 +238,17 @@ public final class Store: ObservableObject {
                     changed = true
                 }
             }
+            for update in plan.itemNoteUpdates {
+                for si in rm.stages.indices {
+                    if let ii = rm.stages[si].items.firstIndex(where: { $0.id == update.itemID }) {
+                        if rm.stages[si].items[ii].note != update.note {
+                            rm.stages[si].items[ii].note = update.note
+                            changed = true
+                        }
+                        break
+                    }
+                }
+            }
             if changed { roadmap = rm }
         }
         save()
