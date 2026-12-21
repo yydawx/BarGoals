@@ -16,6 +16,7 @@ enum LayoutMetrics {
     static let stageSpacing: CGFloat = 6
     static let historyRowHeight: CGFloat = 28
     static let historyEditHeight: CGFloat = 106
+    static let planItemRowHeight: CGFloat = 40
     static let focusPageHeight: CGFloat = 178
     static let navBarHeight: CGFloat = 36
     static let inspectionCardHeight: CGFloat = 66

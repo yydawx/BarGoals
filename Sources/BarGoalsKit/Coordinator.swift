@@ -17,6 +17,12 @@ public final class InspectionCoordinator: ObservableObject {
     @Published public private(set) var importMessage: String?
     @Published public private(set) var importError: String?
 
+    @Published public private(set) var isPlanning = false
+    @Published public private(set) var todoPlan: TodoPlan?
+    @Published public private(set) var todoPlanSelection: Set<UUID> = []
+    @Published public private(set) var planError: String?
+    @Published public private(set) var planMessage: String?
+
     private var timer: Timer?
 
     public init(
@@ -206,6 +212,71 @@ public final class InspectionCoordinator: ObservableObject {
     public func cancelImport() {
         importPlan = nil
         importError = nil
+    }
+
+    // MARK: - Todo planning
+
+    public func runTodoPlan(freeMinutes: Int, prompt: String) async {
+        guard !isPlanning else { return }
+        reloadConfigFromDiskIfChanged()
+        guard !config.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            planError = "请先在设置里填写 DeepSeek API Key"
+            return
+        }
+        isPlanning = true
+        planError = nil
+        planMessage = nil
+        todoPlan = nil
+        todoPlanSelection = []
+        defer { isPlanning = false }
+        do {
+            let userPrompt = TodoPlannerPromptBuilder.user(
+                now: Date(),
+                goals: store.sortedGoals(),
+                roadmap: store.roadmap,
+                activeTodos: store.todoGroups().active,
+                freeMinutes: freeMinutes,
+                userPrompt: prompt
+            )
+            let raw = try await DeepSeekClient(config: config).complete(
+                system: TodoPlannerPromptBuilder.system,
+                user: userPrompt,
+                jsonMode: true
+            )
+            let parsed = try TodoPlanParser.parse(raw)
+            let plan = TodoPlan(createdAt: Date(), summary: parsed.summary, items: parsed.items)
+            todoPlan = plan
+            todoPlanSelection = Set(plan.items.map(\.id))
+        } catch {
+            planError = Self.describe(error)
+        }
+    }
+
+    public func toggleTodoPlanSelection(id: UUID) {
+        guard todoPlan != nil else { return }
+        if todoPlanSelection.contains(id) {
+            todoPlanSelection.remove(id)
+        } else {
+            todoPlanSelection.insert(id)
+        }
+    }
+
+    public func applyTodoPlan() {
+        guard let plan = todoPlan else { return }
+        let titles = plan.items.filter { todoPlanSelection.contains($0.id) }.map(\.title)
+        for title in titles {
+            store.addTodo(title: title)
+        }
+        todoPlan = nil
+        todoPlanSelection = []
+        planError = nil
+        planMessage = titles.isEmpty ? "没有选择要导入的待办" : "已导入 \(titles.count) 项待办"
+    }
+
+    public func cancelTodoPlan() {
+        todoPlan = nil
+        todoPlanSelection = []
+        planError = nil
     }
 
     // MARK: - Helpers

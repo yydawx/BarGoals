@@ -71,3 +71,51 @@ public struct FocusSession: Identifiable, Codable, Equatable, Hashable {
         max(0, endedAt.timeIntervalSince(startedAt))
     }
 }
+
+public struct TodoDoneStats: Equatable {
+    public var total: Int
+    public var today: Int
+    public var week: Int
+    public var month: Int
+
+    public init(total: Int, today: Int, week: Int, month: Int) {
+        self.total = total
+        self.today = today
+        self.week = week
+        self.month = month
+    }
+}
+
+public enum TodoStats {
+    public static func doneStats(todos: [Todo], now: Date = Date(), calendar: Calendar = .current) -> TodoDoneStats {
+        var total = 0
+        var today = 0
+        var week = 0
+        var month = 0
+        for todo in todos where todo.isDone {
+            guard let done = todo.completedAt else { continue }
+            total += 1
+            if calendar.isDate(done, inSameDayAs: now) { today += 1 }
+            if calendar.isDate(done, equalTo: now, toGranularity: .weekOfYear) { week += 1 }
+            if calendar.isDate(done, equalTo: now, toGranularity: .month) { month += 1 }
+        }
+        return TodoDoneStats(total: total, today: today, week: week, month: month)
+    }
+
+    public static func completed(_ todos: [Todo]) -> [Todo] {
+        todos
+            .filter { $0.isDone && $0.completedAt != nil }
+            .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+    }
+
+    public static func last7DoneCounts(todos: [Todo], now: Date = Date(), calendar: Calendar = .current) -> [Int] {
+        let today = calendar.startOfDay(for: now)
+        return (0..<7).reversed().map { offset in
+            let day = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
+            return todos.filter { todo in
+                guard let done = todo.completedAt else { return false }
+                return calendar.isDate(done, inSameDayAs: day)
+            }.count
+        }
+    }
+}

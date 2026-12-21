@@ -21,6 +21,12 @@ enum AppTab: String, CaseIterable, Identifiable {
     }
 }
 
+enum TodoSubpage {
+    case none
+    case plan
+    case history
+}
+
 public struct ContentView: View {
     @ObservedObject var store: Store
     @ObservedObject var coordinator: InspectionCoordinator
@@ -39,6 +45,9 @@ public struct ContentView: View {
     @State private var editingStartSeconds = "0"
     @State private var editingEndSeconds = "0"
     @State private var focusDetail = false
+    @State private var todoSubpage: TodoSubpage = .none
+    @State private var planFreeHours = "2"
+    @State private var planPrompt = ""
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
 
     private var selectedTab: AppTab {
@@ -114,6 +123,7 @@ public struct ContentView: View {
                     if tab != selectedTab {
                         focusDetail = false
                         editingSessionID = nil
+                        todoSubpage = .none
                     }
                     storedTab = tab.rawValue
                 } label: {
@@ -148,8 +158,15 @@ public struct ContentView: View {
     ) -> some View {
         switch tab {
         case .todos:
-            todoSection(groups)
-                .padding(.bottom, 12)
+            switch todoSubpage {
+            case .none:
+                todoSection(groups)
+                    .padding(.bottom, 12)
+            case .plan:
+                todoPlanPage
+            case .history:
+                todoHistoryPage
+            }
         case .focus:
             if focusDetail {
                 focusHistoryPage
@@ -216,7 +233,370 @@ public struct ContentView: View {
                 }
                 .padding(.horizontal, 8)
             }
+
+            HStack(spacing: 8) {
+                Button {
+                    todoSubpage = .history
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("完成历史与统计")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 4)
+                Button {
+                    todoSubpage = .plan
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10))
+                        Text("AI 规划今日待办")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(height: 16)
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .padding(.top, 10)
         }
+    }
+
+    // MARK: - Todo planning (子页面)
+
+    private var todoPlanPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Text("AI 规划今日待办")
+                    .font(.system(size: 13, weight: .semibold))
+                HStack {
+                    Button {
+                        todoSubpage = .none
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("返回")
+                                .font(.system(size: 12))
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+            .frame(height: 24)
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .padding(.top, 12)
+
+            HStack(spacing: 6) {
+                Text("今日空闲")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                TextField("2", text: $planFreeHours)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .multilineTextAlignment(.center)
+                    .frame(width: 52)
+                Text("小时")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .frame(height: 28)
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .padding(.top, 10)
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $planPrompt)
+                    .font(.system(size: 12))
+                    .scrollContentBackground(.hidden)
+                if planPrompt.isEmpty {
+                    Text("提示词（可选）：如「先推进截止最近的，多安排动手实践」")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(height: 60)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color.secondary.opacity(0.25))
+            )
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .padding(.top, 8)
+
+            HStack(spacing: 8) {
+                Button {
+                    let trimmed = planFreeHours.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let hours = Double(trimmed) ?? 2
+                    let minutes = max(10, min(Int((hours * 60).rounded()), 720))
+                    Task { await coordinator.runTodoPlan(freeMinutes: minutes, prompt: planPrompt) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11))
+                        Text("让 AI 规划")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(coordinator.isPlanning)
+                if coordinator.isPlanning {
+                    ProgressView().controlSize(.small)
+                    Text("规划中…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .frame(height: 28)
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .padding(.top, 8)
+
+            if let error = coordinator.planError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(height: 18)
+                    .padding(.horizontal, LayoutMetrics.hPad)
+                    .padding(.top, 4)
+            }
+
+            if let plan = coordinator.todoPlan {
+                Text(plan.summary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(height: 16)
+                    .padding(.horizontal, LayoutMetrics.hPad)
+                    .padding(.top, 8)
+
+                VStack(spacing: 0) {
+                    ForEach(plan.items) { item in
+                        todoPlanRow(item)
+                            .frame(height: LayoutMetrics.planItemRowHeight)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
+
+                HStack(spacing: 8) {
+                    Button("取消") {
+                        coordinator.cancelTodoPlan()
+                    }
+                    .controlSize(.small)
+                    Spacer()
+                    Button("导入所选 \(coordinator.todoPlanSelection.count) 项") {
+                        coordinator.applyTodoPlan()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(coordinator.todoPlanSelection.isEmpty)
+                }
+                .frame(height: 24)
+                .padding(.horizontal, LayoutMetrics.hPad)
+                .padding(.top, 8)
+            }
+
+            if let message = coordinator.planMessage, !message.isEmpty {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .padding(.horizontal, LayoutMetrics.hPad)
+                    .padding(.top, 8)
+            }
+
+            Color.clear.frame(height: 12)
+        }
+    }
+
+    private func todoPlanRow(_ item: PlannedTodoItem) -> some View {
+        let selected = coordinator.todoPlanSelection.contains(item.id)
+        return HStack(spacing: 7) {
+            Button {
+                coordinator.toggleTodoPlanSelection(id: item.id)
+            } label: {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 14))
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(planMeta(item))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6)
+    }
+
+    private func planMeta(_ item: PlannedTodoItem) -> String {
+        var parts: [String] = []
+        if let minutes = item.minutes, minutes > 0 {
+            parts.append("约 \(minutes) 分钟")
+        }
+        if let reason = item.reason, !reason.isEmpty {
+            parts.append(reason)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - Todo history & stats (子页面)
+
+    private var todoHistoryPage: some View {
+        let stats = TodoStats.doneStats(todos: store.todos)
+        let completed = TodoStats.completed(store.todos)
+        return VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Text("完成历史与统计")
+                    .font(.system(size: 13, weight: .semibold))
+                HStack {
+                    Button {
+                        todoSubpage = .none
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("返回")
+                                .font(.system(size: 12))
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+            .frame(height: 24)
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .padding(.top, 12)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    focusStatColumn("今日", "\(stats.today) 项")
+                    focusStatColumn("本周", "\(stats.week) 项")
+                    focusStatColumn("本月", "\(stats.month) 项")
+                }
+                .frame(height: 34)
+                .padding(.top, 10)
+                Text("累计完成 \(stats.total) 项")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .padding(.top, 4)
+                todoWeekChart
+                    .padding(.top, 8)
+            }
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if completed.isEmpty {
+                Text("还没有完成记录")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 22)
+                    .padding(.top, 8)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(completed) { todo in
+                        HStack(spacing: 6) {
+                            Text(Self.shortDateTimeFormatter.string(from: todo.completedAt ?? todo.createdAt))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text(todo.title)
+                                .font(.system(size: 12))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            Button {
+                                store.deleteTodo(id: todo.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 16, height: 16)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("删除记录")
+                        }
+                        .padding(.horizontal, 6)
+                        .frame(height: LayoutMetrics.historyRowHeight)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button("删除", role: .destructive) {
+                                store.deleteTodo(id: todo.id)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+            }
+            Color.clear.frame(height: 12)
+        }
+    }
+
+    private var todoWeekChart: some View {
+        let counts = TodoStats.last7DoneCounts(todos: store.todos)
+        let maxCount = max(counts.max() ?? 0, 1)
+        return HStack(alignment: .bottom, spacing: 6) {
+            ForEach(Array(counts.enumerated()), id: \.offset) { index, count in
+                VStack(spacing: 2) {
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(count > 0 ? Color.accentColor.opacity(0.85) : Color.primary.opacity(0.08))
+                            .frame(height: count > 0 ? max(4, 40 * CGFloat(count) / CGFloat(maxCount)) : 3)
+                    }
+                    .frame(height: 40)
+                    Text(weekdayLabel(daysFromToday: 6 - index))
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: 56)
+    }
+
+    private func weekdayLabel(daysFromToday: Int) -> String {
+        let cal = Calendar.current
+        let day = cal.date(byAdding: .day, value: -daysFromToday, to: Date()) ?? Date()
+        let labels = ["日", "一", "二", "三", "四", "五", "六"]
+        return labels[cal.component(.weekday, from: day) - 1]
     }
 
     private var quickAddField: some View {
@@ -981,14 +1361,41 @@ public struct ContentView: View {
         var height: CGFloat
         switch tab {
         case .todos:
-            height = 12 + 30
-            if !groups.active.isEmpty {
-                height += 6 + CGFloat(groups.active.count) * LayoutMetrics.todoRowHeight
+            switch todoSubpage {
+            case .none:
+                height = 12 + 30
+                if !groups.active.isEmpty {
+                    height += 6 + CGFloat(groups.active.count) * LayoutMetrics.todoRowHeight
+                }
+                if !groups.doneToday.isEmpty {
+                    height += 10 + 18 + CGFloat(groups.doneToday.count) * LayoutMetrics.doneRowHeight
+                }
+                height += 10 + 16
+                height += 12
+            case .plan:
+                height = 12 + 24
+                height += 10 + 28
+                height += 8 + 60
+                height += 8 + 28
+                if let error = coordinator.planError, !error.isEmpty {
+                    height += 4 + 18
+                }
+                if let plan = coordinator.todoPlan {
+                    height += 8 + 16
+                    height += 6 + CGFloat(plan.items.count) * LayoutMetrics.planItemRowHeight
+                    height += 8 + 24
+                }
+                if let message = coordinator.planMessage, !message.isEmpty {
+                    height += 8 + 16
+                }
+                height += 12
+            case .history:
+                let count = TodoStats.completed(store.todos).count
+                height = 12 + 24
+                height += 10 + 34 + 4 + 16 + 8 + 56
+                height += 8 + (count == 0 ? 22 : CGFloat(count) * LayoutMetrics.historyRowHeight)
+                height += 12
             }
-            if !groups.doneToday.isEmpty {
-                height += 10 + 18 + CGFloat(groups.doneToday.count) * LayoutMetrics.doneRowHeight
-            }
-            height += 12
         case .focus:
             if focusDetail {
                 let count = store.focusSessions.count
@@ -1066,6 +1473,12 @@ public struct ContentView: View {
     private static let shortDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "M/d"
+        return formatter
+    }()
+
+    private static let shortDateTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M/d HH:mm"
         return formatter
     }()
 
