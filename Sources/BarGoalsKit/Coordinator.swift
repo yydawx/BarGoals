@@ -23,6 +23,9 @@ public final class InspectionCoordinator: ObservableObject {
     @Published public private(set) var planError: String?
     @Published public private(set) var planMessage: String?
 
+    @Published public private(set) var isChatting = false
+    @Published public private(set) var chatError: String?
+
     private var timer: Timer?
 
     public init(
@@ -128,6 +131,72 @@ public final class InspectionCoordinator: ObservableObject {
         mutate(&report)
         latestReport = report
         try? reportStore.save(report)
+    }
+
+    // MARK: - Report chat
+
+    @discardableResult
+    public func sendChatMessage(_ text: String) async -> Bool {
+        guard !isChatting else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        guard let report = latestReport else {
+            chatError = "还没有巡检报告，先巡检一次再对话"
+            return false
+        }
+        reloadConfigFromDiskIfChanged()
+        guard !config.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            chatError = "请先在设置里填写 DeepSeek API Key"
+            return false
+        }
+        isChatting = true
+        chatError = nil
+        defer { isChatting = false }
+
+        var withUser = report
+        withUser.chatHistory = (report.chatHistory ?? []) + [ChatMessage(role: "user", content: trimmed)]
+        latestReport = withUser
+        try? reportStore.save(withUser)
+        do {
+            let userPrompt = ChatPromptBuilder.user(
+                report: withUser,
+                goals: store.sortedGoals(),
+                roadmap: store.roadmap,
+                history: withUser.chatHistory ?? []
+            )
+            let reply = try await DeepSeekClient(config: config).complete(
+                system: ChatPromptBuilder.system,
+                user: userPrompt,
+                jsonMode: false
+            )
+            var after = latestReport ?? withUser
+            guard after.id == withUser.id else { return false }
+            after.chatHistory = (after.chatHistory ?? []) + [
+                ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)),
+            ]
+            latestReport = after
+            try? reportStore.save(after)
+            return true
+        } catch {
+            // 失败：撤回刚加入的 user 消息，方便修改后重发
+            var reverted = latestReport ?? withUser
+            if reverted.id == withUser.id {
+                reverted.chatHistory = report.chatHistory
+                latestReport = reverted
+                try? reportStore.save(reverted)
+            }
+            chatError = Self.describe(error)
+            return false
+        }
+    }
+
+    public func clearChatHistory() {
+        guard var report = latestReport else { return }
+        guard report.chatHistory?.isEmpty == false else { return }
+        report.chatHistory = nil
+        latestReport = report
+        try? reportStore.save(report)
+        chatError = nil
     }
 
     // MARK: - Config

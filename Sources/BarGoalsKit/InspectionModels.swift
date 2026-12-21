@@ -129,6 +129,20 @@ public enum SuggestionState {
     case ignored
 }
 
+public struct ChatMessage: Codable, Equatable, Identifiable {
+    public var id: UUID
+    public var role: String
+    public var content: String
+    public var createdAt: Date
+
+    public init(id: UUID = UUID(), role: String, content: String, createdAt: Date = Date()) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.createdAt = createdAt
+    }
+}
+
 public struct InspectionReport: Codable, Equatable, Identifiable {
     public var id: UUID
     public var createdAt: Date
@@ -141,6 +155,7 @@ public struct InspectionReport: Codable, Equatable, Identifiable {
     public var roadmapSuggestions: [RoadmapSuggestion]
     public var appliedSuggestionIDs: [UUID]?
     public var ignoredSuggestionIDs: [UUID]?
+    public var chatHistory: [ChatMessage]?
 
     public init(
         id: UUID = UUID(),
@@ -153,7 +168,8 @@ public struct InspectionReport: Codable, Equatable, Identifiable {
         goalSuggestions: [GoalSuggestion] = [],
         roadmapSuggestions: [RoadmapSuggestion] = [],
         appliedSuggestionIDs: [UUID]? = nil,
-        ignoredSuggestionIDs: [UUID]? = nil
+        ignoredSuggestionIDs: [UUID]? = nil,
+        chatHistory: [ChatMessage]? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -166,6 +182,7 @@ public struct InspectionReport: Codable, Equatable, Identifiable {
         self.roadmapSuggestions = roadmapSuggestions
         self.appliedSuggestionIDs = appliedSuggestionIDs
         self.ignoredSuggestionIDs = ignoredSuggestionIDs
+        self.chatHistory = chatHistory
     }
 
     public func state(of suggestionID: UUID) -> SuggestionState {

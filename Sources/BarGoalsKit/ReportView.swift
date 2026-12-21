@@ -3,6 +3,7 @@ import SwiftUI
 public struct ReportView: View {
     @ObservedObject var store: Store
     @ObservedObject var coordinator: InspectionCoordinator
+    @State private var chatInput = ""
 
     public init(store: Store, coordinator: InspectionCoordinator) {
         self.store = store
@@ -32,6 +33,10 @@ public struct ReportView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
+            if coordinator.latestReport != nil {
+                chatInputBar
+                Divider()
+            }
             bottomBar
         }
         .frame(minWidth: 460, minHeight: 460)
@@ -125,6 +130,96 @@ public struct ReportView: View {
                     }
                 }
             }
+
+            chatSection(report)
+        }
+    }
+
+    // MARK: - Chat with the report
+
+    @ViewBuilder
+    private func chatSection(_ report: InspectionReport) -> some View {
+        let history = report.chatHistory ?? []
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("继续对话")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if !history.isEmpty {
+                    Button("清空对话") {
+                        coordinator.clearChatHistory()
+                    }
+                    .controlSize(.small)
+                }
+            }
+            if history.isEmpty && !coordinator.isChatting {
+                Text("可以在下方输入，解释你的情况、补充背景或继续追问。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(history) { message in
+                chatBubble(message)
+            }
+            if coordinator.isChatting {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("思考中…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let error = coordinator.chatError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func chatBubble(_ message: ChatMessage) -> some View {
+        let isUser = message.role == "user"
+        return HStack {
+            if isUser { Spacer(minLength: 40) }
+            Text(message.content)
+                .font(.system(size: 12.5))
+                .textSelection(.enabled)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isUser ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            if !isUser { Spacer(minLength: 40) }
+        }
+    }
+
+    private var chatInputBar: some View {
+        HStack(spacing: 8) {
+            TextField("和巡检结果继续对话：解释你的情况或提问…", text: $chatInput)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12.5))
+                .onSubmit(sendChat)
+                .disabled(coordinator.isChatting)
+            Button("发送", action: sendChat)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(
+                    coordinator.isChatting
+                        || chatInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 40)
+    }
+
+    private func sendChat() {
+        let text = chatInput
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        Task {
+            let ok = await coordinator.sendChatMessage(text)
+            if ok { chatInput = "" }
         }
     }
 

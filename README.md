@@ -7,7 +7,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue?style=flat-square)
 ![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.3.4-green?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.4.0-green?style=flat-square)
 ![Zero deps](https://img.shields.io/badge/dependencies-none-lightgrey?style=flat-square)
 
 [简体中文](#中文) · [English](#english)
@@ -45,6 +45,7 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - **路线图** — 学习路线：阶段进度条 + 完成计数，点箭头展开/收起并勾选条目；阶段名与条目文字均可选中复制
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
 - **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
+- 报告窗口里可**继续对话**：针对巡检结果追问或解释自己的情况；上下文包含报告、目标、路线图与对话记录，对话随报告保存
 - 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
 
 ### AI 巡检是怎么工作的
@@ -175,6 +176,7 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 - **Roadmap** — learning roadmap with per-stage progress bars; expand a stage with the chevron to check off items; stage and item text is selectable
 - **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"
 - **AI suggestions never auto-apply**: each goal-progress / roadmap-item suggestion must be explicitly applied or ignored in the report window
+- **Chat with the report**: continue the conversation inside the report window to explain context or ask follow-ups; replies use the report, goals, roadmap and chat history, and the thread is saved with the report
 - Menu bar label shows remaining todo count; footer gear opens Settings, `⋯` reveals the data file or quits
 
 ### How AI inspection works

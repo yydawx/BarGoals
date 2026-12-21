@@ -287,4 +287,42 @@ struct InspectionTests {
         #expect(store.todos.count == 1)
         #expect(store.roadmap == nil)
     }
+
+
+    @Test func chatPromptContainsReportAndHistory() {
+        let goal = Goal(title: "完成 K230 PR", deadline: nil, progress: 0.5)
+        let report = InspectionReport(
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000),
+            summary: "本周推进良好",
+            grade: "B+",
+            learningComment: "稳定提交",
+            findings: ["补测试"],
+            metrics: InspectionMetrics(commits: 3, activeDays: 2, additions: 100, deletions: 5, filesChanged: 4, topPaths: ["zephyr/k1（3 个文件）"], firstRun: false),
+            goalSuggestions: [GoalSuggestion(goalID: goal.id, goalTitle: goal.title, suggestedProgress: 0.7, reason: "有提交")],
+            chatHistory: [
+                ChatMessage(role: "user", content: "这周我在忙比赛"),
+                ChatMessage(role: "assistant", content: "了解，那笔记少可以理解"),
+                ChatMessage(role: "user", content: "接下来怎么补？")
+            ]
+        )
+        let prompt = ChatPromptBuilder.user(report: report, goals: [goal], roadmap: nil, history: report.chatHistory ?? [])
+        #expect(prompt.contains("本周推进良好"))
+        #expect(prompt.contains("学习量：B+"))
+        #expect(prompt.contains("完成 K230 PR | 无 | 50%"))
+        #expect(prompt.contains("这周我在忙比赛"))
+        #expect(prompt.contains("接下来怎么补？"))
+        #expect(prompt.contains("补测试"))
+    }
+
+    @Test func reportChatHistoryPersists() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bg-chat-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rs = ReportStore(dir: dir)
+        var r = InspectionReport(summary: "s", grade: "A", learningComment: "c")
+        r.chatHistory = [ChatMessage(role: "user", content: "hi"), ChatMessage(role: "assistant", content: "hello")]
+        try rs.save(r)
+        let reloaded = rs.latest()
+        #expect(reloaded?.chatHistory?.map(\.content) == ["hi", "hello"])
+        #expect(reloaded?.chatHistory?.first?.role == "user")
+    }
 }

@@ -14,6 +14,7 @@ struct HarnessMain {
         switch cmd {
         case "inspect": await runInspect(rest)
         case "import": await runImport(rest)
+        case "chat": await runChat(rest)
         case "show-report": showReport()
         case "doctor": await doctor()
         default: printUsage()
@@ -28,6 +29,7 @@ struct HarnessMain {
           bargoals-harness inspect [--dry-run]           执行一次巡检（--dry-run 只打印发给 LLM 的 prompt）
           bargoals-harness import [--dry-run] [--apply] <文本文件>
                                                          从文字文件（不传则读 stdin）抽取目标/路线图，默认只预览
+          bargoals-harness chat <消息>                   基于最近一份巡检报告继续对话
           bargoals-harness show-report                   打印最近一份巡检报告 JSON
           bargoals-harness doctor                        检查配置与连通性
         """)
@@ -127,6 +129,49 @@ struct HarnessMain {
             } else if !apply {
                 print("（预览模式；加 --apply 写入）")
             }
+        } catch {
+            print("失败：\(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    @MainActor
+    static func runChat(_ args: [String]) async {
+        let text = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            print("用法: bargoals-harness chat <消息>")
+            return
+        }
+        let config = ConfigStore.load()
+        guard !config.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            print("未配置：请先填写 DeepSeek API Key")
+            exit(1)
+        }
+        guard let report = ReportStore().latest() else {
+            print("没有巡检报告，先跑一次 inspect")
+            exit(1)
+        }
+        let store = Store()
+        var withUser = report
+        withUser.chatHistory = (report.chatHistory ?? []) + [ChatMessage(role: "user", content: text)]
+        let prompt = ChatPromptBuilder.user(
+            report: withUser,
+            goals: store.sortedGoals(),
+            roadmap: store.roadmap,
+            history: withUser.chatHistory ?? []
+        )
+        do {
+            let reply = try await DeepSeekClient(config: config).complete(
+                system: ChatPromptBuilder.system,
+                user: prompt,
+                jsonMode: false
+            )
+            var after = withUser
+            after.chatHistory = (after.chatHistory ?? []) + [
+                ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)),
+            ]
+            try? ReportStore().save(after)
+            print(reply.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             print("失败：\(error.localizedDescription)")
             exit(1)
