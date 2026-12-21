@@ -9,6 +9,7 @@ public struct ReportView: View {
     @State private var chatImageData: Data?
     @State private var chatImageName: String?
     @State private var chatImageMime = "image/png"
+    @State private var pasteMonitor: Any?
 
     public init(store: Store, coordinator: InspectionCoordinator) {
         self.store = store
@@ -45,6 +46,22 @@ public struct ReportView: View {
             bottomBar
         }
         .frame(minWidth: 460, minHeight: 460)
+        .onAppear {
+            if pasteMonitor == nil {
+                pasteMonitor = ClipboardImage.installPasteMonitor {
+                    guard !coordinator.isChatting else { return false }
+                    guard let clipboard = ClipboardImage.read() else { return false }
+                    chatImageData = clipboard.data
+                    chatImageName = clipboard.name
+                    chatImageMime = clipboard.mime
+                    return true
+                }
+            }
+        }
+        .onDisappear {
+            ClipboardImage.removeMonitor(pasteMonitor)
+            pasteMonitor = nil
+        }
     }
 
     private var header: some View {

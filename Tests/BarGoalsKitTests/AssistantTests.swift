@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Testing
 @testable import BarGoalsKit
 
@@ -81,6 +82,28 @@ struct AssistantTests {
     @Test func parserAllowsReplyWithoutProfile() throws {
         let parsed = try AssistantParser.parse("{\"reply\":\"你好\",\"actions\":[]}")
         #expect(parsed.profile == nil)
+    }
+
+    @Test func clipboardImageReadsPNGAndFileURL() throws {
+        let pb = NSPasteboard.withUniqueName()
+        pb.clearContents()
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01])
+        pb.setData(png, forType: .png)
+        let fromData = ClipboardImage.read(from: pb)
+        #expect(fromData?.data == png)
+        #expect(fromData?.mime == "image/png")
+
+        // 复制的图片文件（file URL）
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bg-clip-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("shot.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: file)
+        pb.clearContents()
+        pb.writeObjects([file as NSURL])
+        let fromFile = ClipboardImage.read(from: pb)
+        #expect(fromFile?.name == "shot.jpg")
+        #expect(fromFile?.mime == "image/jpeg")
     }
 
     @MainActor

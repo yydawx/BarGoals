@@ -59,6 +59,7 @@ public struct ContentView: View {
     @State private var assistantImageMime = "image/png"
     @State private var showProfileEditor = false
     @State private var profileDraft = ""
+    @State private var pasteMonitor: Any?
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
 
     private var selectedTab: AppTab {
@@ -1433,6 +1434,22 @@ public struct ContentView: View {
                 .padding(.horizontal, 12)
             }
             .padding(.vertical, 8)
+        }
+        .onAppear {
+            if pasteMonitor == nil {
+                pasteMonitor = ClipboardImage.installPasteMonitor {
+                    guard !coordinator.isAssistantResponding else { return false }
+                    guard let clipboard = ClipboardImage.read() else { return false }
+                    assistantImageData = clipboard.data
+                    assistantImageName = clipboard.name
+                    assistantImageMime = clipboard.mime
+                    return true
+                }
+            }
+        }
+        .onDisappear {
+            ClipboardImage.removeMonitor(pasteMonitor)
+            pasteMonitor = nil
         }
     }
 
