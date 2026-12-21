@@ -11,6 +11,10 @@ enum LayoutMetrics {
     static let goalCardHeight: CGFloat = 64
     static let goalCardSpacing: CGFloat = 8
     static let goalFormHeight: CGFloat = 84
+    static let stageRowHeight: CGFloat = 26
+    static let stageItemRowHeight: CGFloat = 24
+    static let stageSpacing: CGFloat = 6
+    static let inspectionCardHeight: CGFloat = 66
 }
 
 struct TodoRow: View {
@@ -155,5 +159,73 @@ struct GoalCard: View {
         if days == 1 { return ("明天截止", Color.orange) }
         if days == 0 { return ("今天截止", Color.orange) }
         return ("逾期 \(-days) 天", Color.red)
+    }
+}
+
+struct RoadmapStageRow: View {
+    let stage: RoadmapStage
+    let expanded: Bool
+    let onToggleExpand: () -> Void
+    let onSetItemDone: (UUID, Bool) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: onToggleExpand) {
+                HStack(spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Text(stage.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Text("\(stage.doneCount)/\(stage.items.count)")
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    ProgressView(
+                        value: stage.items.isEmpty ? 0 : Double(stage.doneCount),
+                        total: Double(max(stage.items.count, 1))
+                    )
+                    .progressViewStyle(.linear)
+                    .frame(width: 56)
+                    .tint(stage.doneCount == stage.items.count && !stage.items.isEmpty ? Color.green : Color.accentColor)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(height: LayoutMetrics.stageRowHeight)
+
+            if expanded {
+                VStack(spacing: 0) {
+                    ForEach(stage.items) { item in
+                        HStack(spacing: 7) {
+                            Button {
+                                onSetItemDone(item.id, !item.isDone)
+                            } label: {
+                                Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(item.isDone ? Color.accentColor : Color.secondary)
+                                    .frame(width: 16, height: 16)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Text(item.title)
+                                .font(.system(size: 12.5))
+                                .strikethrough(item.isDone, color: .secondary)
+                                .foregroundStyle(item.isDone ? Color.secondary : Color.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.leading, 16)
+                        .padding(.trailing, 6)
+                        .frame(height: LayoutMetrics.stageItemRowHeight)
+                    }
+                }
+            }
+        }
     }
 }

@@ -5,6 +5,7 @@ import Combine
 public final class Store: ObservableObject {
     @Published public private(set) var todos: [Todo] = []
     @Published public private(set) var goals: [Goal] = []
+    @Published public private(set) var roadmap: Roadmap?
 
     public let fileURL: URL
 
@@ -14,6 +15,7 @@ public final class Store: ObservableObject {
     private struct StoreFile: Codable {
         var todos: [Todo]
         var goals: [Goal]
+        var roadmap: Roadmap?
     }
 
     private static let encoder: JSONEncoder = {
@@ -137,6 +139,66 @@ public final class Store: ObservableObject {
         if goals.count != before { save() }
     }
 
+    // MARK: - Roadmap
+
+    public func setRoadmapItemDone(id: UUID, done: Bool) {
+        guard var rm = roadmap else { return }
+        for si in rm.stages.indices {
+            if let ii = rm.stages[si].items.firstIndex(where: { $0.id == id }) {
+                guard rm.stages[si].items[ii].isDone != done else { return }
+                rm.stages[si].items[ii].isDone = done
+                roadmap = rm
+                save()
+                return
+            }
+        }
+    }
+
+    // MARK: - Import
+
+    @discardableResult
+    public func applyImportPlan(_ plan: ImportPlan) -> [String] {
+        guard plan.hasChanges else { return plan.summaryLines }
+
+        for g in plan.goalAdds {
+            goals.append(Goal(title: g.title, deadline: g.deadline, createdAt: now()))
+        }
+        for u in plan.goalDeadlineUpdates {
+            if let i = goals.firstIndex(where: { $0.id == u.goalID }) {
+                goals[i].deadline = u.deadline
+            }
+        }
+
+        if roadmap == nil && (!plan.stageAdds.isEmpty || plan.roadmapTitleChange != nil) {
+            roadmap = Roadmap(title: plan.roadmapTitleChange ?? "学习路线", stages: [])
+        }
+        if var rm = roadmap {
+            var changed = false
+            if let t = plan.roadmapTitleChange, !t.isEmpty, rm.title != t {
+                rm.title = t
+                changed = true
+            }
+            for st in plan.stageAdds {
+                if !rm.stages.contains(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(st.title) }) {
+                    rm.stages.append(RoadmapStage(
+                        title: st.title,
+                        items: st.items.map { RoadmapItem(title: $0.title, isDone: $0.done) }
+                    ))
+                    changed = true
+                }
+            }
+            for it in plan.itemAdds {
+                if let si = rm.stages.firstIndex(where: { $0.id == it.stageID }) {
+                    rm.stages[si].items.append(RoadmapItem(title: it.title))
+                    changed = true
+                }
+            }
+            if changed { roadmap = rm }
+        }
+        save()
+        return plan.summaryLines
+    }
+
     // MARK: - Persistence
 
     private func load() {
@@ -149,6 +211,7 @@ public final class Store: ObservableObject {
             let file = try Self.decoder.decode(StoreFile.self, from: data)
             todos = file.todos
             goals = file.goals
+            roadmap = file.roadmap
         } catch {
             let stamp = Int(Date().timeIntervalSince1970)
             let backup = fileURL
@@ -161,7 +224,7 @@ public final class Store: ObservableObject {
 
     private func save() {
         do {
-            let data = try Self.encoder.encode(StoreFile(todos: todos, goals: goals))
+            let data = try Self.encoder.encode(StoreFile(todos: todos, goals: goals, roadmap: roadmap))
             try data.write(to: fileURL, options: .atomic)
         } catch {
             NSLog("BarGoals: 保存失败：\(error)")

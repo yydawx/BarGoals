@@ -3,6 +3,7 @@ import AppKit
 
 public struct ContentView: View {
     @ObservedObject var store: Store
+    @ObservedObject var coordinator: InspectionCoordinator
 
     @State private var newTodoTitle = ""
     @State private var showGoalForm = false
@@ -10,18 +11,27 @@ public struct ContentView: View {
     @State private var newGoalHasDeadline = false
     @State private var newGoalDeadline = Date().addingTimeInterval(7 * 24 * 3600)
     @FocusState private var todoFieldFocused: Bool
+    @Environment(\.openWindow) private var openWindow
+    @State private var expandedStages: Set<UUID> = []
 
-    public init(store: Store) {
+    public init(store: Store, coordinator: InspectionCoordinator) {
         self.store = store
+        self.coordinator = coordinator
     }
 
     public var body: some View {
         let groups = store.todoGroups()
         let goals = store.sortedGoals()
+        let roadmap = store.roadmap
+        let report = coordinator.latestReport
+        let error = coordinator.lastError
+        let hasError = !(error ?? "").isEmpty
         let scrollHeight = scrollContentHeight(
-            activeCount: groups.active.count,
-            doneCount: groups.doneToday.count,
-            goalCount: goals.count
+            groups: groups,
+            goals: goals,
+            roadmap: roadmap,
+            hasReport: report != nil,
+            hasError: hasError
         )
 
         VStack(spacing: 0) {
@@ -36,7 +46,17 @@ public struct ContentView: View {
                         .padding(.horizontal, LayoutMetrics.hPad)
                     goalSection(goals)
                         .padding(.top, 12)
-                        .padding(.bottom, 12)
+                    Divider()
+                        .padding(.top, 12)
+                        .padding(.horizontal, LayoutMetrics.hPad)
+                    roadmapSection(roadmap)
+                        .padding(.top, 12)
+                    Divider()
+                        .padding(.top, 12)
+                        .padding(.horizontal, LayoutMetrics.hPad)
+                    inspectionSection(report: report, error: error)
+                        .padding(.top, 12)
+                    Color.clear.frame(height: 12)
                 }
             }
             .frame(height: min(scrollHeight, LayoutMetrics.maxScrollHeight))
@@ -51,7 +71,7 @@ public struct ContentView: View {
         }
     }
 
-    // MARK: - Sections
+    // MARK: - Header
 
     private func header(_ groups: TodoGroups) -> some View {
         HStack {
@@ -66,6 +86,8 @@ public struct ContentView: View {
         }
         .padding(.horizontal, LayoutMetrics.hPad)
     }
+
+    // MARK: - Todos
 
     private func todoSection(_ groups: TodoGroups) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -112,6 +134,8 @@ public struct ContentView: View {
             }
         }
     }
+
+    // MARK: - Goals
 
     private func goalSection(_ goals: [Goal]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -223,12 +247,167 @@ public struct ContentView: View {
         )
     }
 
+    // MARK: - Roadmap
+
+    private func roadmapSection(_ roadmap: Roadmap?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("学习路线")
+                    .font(.system(size: 13, weight: .semibold))
+                if let roadmap, !roadmap.title.isEmpty {
+                    Text(roadmap.title)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+            }
+            .frame(height: 24)
+            .padding(.horizontal, LayoutMetrics.hPad)
+
+            if let roadmap, !roadmap.stages.isEmpty {
+                VStack(spacing: LayoutMetrics.stageSpacing) {
+                    ForEach(roadmap.stages) { stage in
+                        RoadmapStageRow(
+                            stage: stage,
+                            expanded: expandedStages.contains(stage.id),
+                            onToggleExpand: {
+                                if expandedStages.contains(stage.id) {
+                                    expandedStages.remove(stage.id)
+                                } else {
+                                    expandedStages.insert(stage.id)
+                                }
+                            },
+                            onSetItemDone: { id, done in
+                                store.setRoadmapItemDone(id: id, done: done)
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, LayoutMetrics.hPad)
+                .padding(.top, 8)
+            } else {
+                Text("还没有学习路线，在设置里从仓库导入")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 22)
+                    .padding(.horizontal, LayoutMetrics.hPad)
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    // MARK: - Inspection
+
+    private func inspectionSection(report: InspectionReport?, error: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("AI 巡检")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if coordinator.isInspecting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.7)
+                    Text("巡检中…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        Task { await coordinator.runInspectionNow() }
+                    } label: {
+                        Text("立即巡检")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .help("立即向 DeepSeek 发一次巡检请求")
+                }
+            }
+            .frame(height: 24)
+            .padding(.horizontal, LayoutMetrics.hPad)
+
+            if let report {
+                Button(action: openReport) {
+                    inspectionCard(report)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, LayoutMetrics.hPad)
+                .padding(.top, 4)
+            } else {
+                Text(coordinator.config.isInspectionConfigured ? "还没有巡检记录" : "先在设置里配置 DeepSeek 与笔记仓库")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 22)
+                    .padding(.horizontal, LayoutMetrics.hPad)
+                    .padding(.top, 4)
+            }
+
+            if let error, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(height: 18)
+                    .padding(.horizontal, LayoutMetrics.hPad)
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    private func inspectionCard(_ report: InspectionReport) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(Self.reportDateFormatter.string(from: report.createdAt) + " 巡检")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text("学习量 \(report.grade)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Self.gradeColor(report.grade))
+                Spacer(minLength: 4)
+                if report.pendingCount > 0 {
+                    Text("\(report.pendingCount) 条建议待确认")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .frame(height: 14)
+            Text(report.summary)
+                .font(.system(size: 12))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(height: LayoutMetrics.inspectionCardHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .contentShape(Rectangle())
+    }
+
+    // MARK: - Footer
+
     private var footer: some View {
-        HStack {
+        HStack(spacing: 10) {
             Text("BarGoals")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
             Spacer()
+            SettingsLink {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("设置")
+            .accessibilityLabel("设置")
             Menu {
                 Button("在访达中显示数据文件") {
                     NSWorkspace.shared.activateFileViewerSelecting([store.fileURL])
@@ -251,6 +430,11 @@ public struct ContentView: View {
     }
 
     // MARK: - Actions
+
+    private func openReport() {
+        openWindow(id: "report")
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     private func commitNewTodo() {
         let trimmed = newTodoTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -294,28 +478,72 @@ public struct ContentView: View {
     }
 
     /// 与各视图内写死的 padding / 行高保持一致。
-    private func scrollContentHeight(activeCount: Int, doneCount: Int, goalCount: Int) -> CGFloat {
+    private func scrollContentHeight(
+        groups: TodoGroups,
+        goals: [Goal],
+        roadmap: Roadmap?,
+        hasReport: Bool,
+        hasError: Bool
+    ) -> CGFloat {
         var height: CGFloat = 12 + 30
-        if activeCount > 0 {
-            height += 6 + CGFloat(activeCount) * LayoutMetrics.todoRowHeight
+        if !groups.active.isEmpty {
+            height += 6 + CGFloat(groups.active.count) * LayoutMetrics.todoRowHeight
         }
-        if doneCount > 0 {
-            height += 10 + 18 + CGFloat(doneCount) * LayoutMetrics.doneRowHeight
+        if !groups.doneToday.isEmpty {
+            height += 10 + 18 + CGFloat(groups.doneToday.count) * LayoutMetrics.doneRowHeight
         }
+        // divider + 目标区
         height += 12 + 1
         height += 12 + 24
         if showGoalForm {
             height += 8 + LayoutMetrics.goalFormHeight
         }
-        if goalCount > 0 {
+        if !goals.isEmpty {
             height += 8
-                + CGFloat(goalCount) * LayoutMetrics.goalCardHeight
-                + CGFloat(max(goalCount - 1, 0)) * LayoutMetrics.goalCardSpacing
+                + CGFloat(goals.count) * LayoutMetrics.goalCardHeight
+                + CGFloat(max(goals.count - 1, 0)) * LayoutMetrics.goalCardSpacing
         } else if !showGoalForm {
             height += 4 + 22
         }
+        // divider + 路线图区
+        height += 12 + 1
+        height += 12 + 24
+        if let roadmap, !roadmap.stages.isEmpty {
+            height += 8
+            for (index, stage) in roadmap.stages.enumerated() {
+                if index > 0 { height += LayoutMetrics.stageSpacing }
+                height += LayoutMetrics.stageRowHeight
+                if expandedStages.contains(stage.id) {
+                    height += CGFloat(stage.items.count) * LayoutMetrics.stageItemRowHeight
+                }
+            }
+        } else {
+            height += 4 + 22
+        }
+        // divider + 巡检区
+        height += 12 + 1
+        height += 12 + 24
+        if hasReport {
+            height += 4 + LayoutMetrics.inspectionCardHeight
+        } else {
+            height += 4 + 22
+        }
+        if hasError {
+            height += 4 + 18
+        }
+        // 底部留白
         height += 12
         return height + 2
+    }
+
+    private static func gradeColor(_ grade: String) -> Color {
+        switch grade.first {
+        case "A": return Color.green
+        case "B": return Color.blue
+        case "C": return Color.orange
+        case "D": return Color.red
+        default: return Color.secondary
+        }
     }
 
     private static let headerDateFormatter: DateFormatter = {
@@ -328,6 +556,12 @@ public struct ContentView: View {
     private static let shortDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "M/d"
+        return formatter
+    }()
+
+    private static let reportDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M月d日 HH:mm"
         return formatter
     }()
 }
