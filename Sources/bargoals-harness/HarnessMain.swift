@@ -333,7 +333,7 @@ struct HarnessMain {
         print("LLM：\(config.llmBaseURL) / \(config.llmModel)，API Key：\(config.llmAPIKey.isEmpty ? "未配置" : "已配置")")
         do {
             let source = try NotesSourceFactory.make(config: config)
-            let delta = try await source.delta(previous: nil, lookbackDays: max(1, config.lookbackDays), now: Date())
+            let delta = try await source.delta(since: nil, lookbackDays: max(1, config.lookbackDays), now: Date())
             print("资料源 ✓ 回看期内 \(delta.commits.count) 个提交 / \(delta.files.count) 个变更文件")
         } catch {
             print("资料源 ✗ \(error.localizedDescription)")

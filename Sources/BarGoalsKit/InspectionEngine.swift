@@ -142,6 +142,7 @@ public enum PromptBuilder {
         files: [GitHubFileChange],
         excerpts: [FileExcerpt],
         lookbackDays: Int,
+        since: Date? = nil,
         note: String? = nil
     ) -> String {
         let df = DateFormatter()
@@ -175,7 +176,11 @@ public enum PromptBuilder {
         }
 
         out += "## 本次巡检范围\n"
-        out += "最近 \(lookbackDays) 天内编辑或提交过的笔记（滚动窗口，每次全量统计）\n"
+        if let since {
+            out += "上次巡检（\(df.string(from: since))）之后编辑或提交过的笔记\n"
+        } else {
+            out += "首次巡检：回看最近 \(lookbackDays) 天\n"
+        }
         out += "\n## 客观统计（由程序计算，可信）\n"
         out += "提交数 \(metrics.commits) · 活跃天数 \(metrics.activeDays) · 新增 \(metrics.additions) 行 · 删除 \(metrics.deletions) 行 · 变更文件 \(metrics.filesChanged) 个\n"
         if !metrics.topPaths.isEmpty {
@@ -456,18 +461,21 @@ public struct InspectorEngine {
     ) async throws -> InspectionOutcome {
         let source = try self.source ?? NotesSourceFactory.make(config: config)
         let delta = try await source.delta(
-            previous: state.lastCheckedSHA,
+            since: state.lastInspectionAt,
             lookbackDays: config.lookbackDays,
             now: now
         )
 
         if delta.isEmpty {
             let metrics = InspectionMetrics(windowEnd: now, firstRun: delta.firstRun)
+            let isFirstRun = state.lastInspectionAt == nil
             let report = InspectionReport(
                 createdAt: now,
-                summary: "最近 \(config.lookbackDays) 天内没有编辑过的笔记文件。",
+                summary: isFirstRun ? "回看窗口内没有发现可巡检的笔记。" : "自上次巡检以来没有新的笔记变更。",
                 grade: "—",
-                learningComment: "最近 \(config.lookbackDays) 天内没有找到新编辑的笔记，可以检查资料位置或先写点东西。",
+                learningComment: isFirstRun
+                    ? "回看窗口内没有找到新近修改的笔记，可以检查资料位置或先写点东西。"
+                    : "本周期没有检测到新的笔记变更，如果有学习但没记笔记，可以考虑补记。",
                 findings: [],
                 metrics: metrics
             )
@@ -516,6 +524,7 @@ public struct InspectorEngine {
             files: files,
             excerpts: excerpts,
             lookbackDays: config.lookbackDays,
+            since: state.lastInspectionAt,
             note: delta.note
         )
 

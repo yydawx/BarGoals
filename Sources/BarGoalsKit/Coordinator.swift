@@ -254,7 +254,7 @@ public final class InspectionCoordinator: ObservableObject {
         do {
             let source = try NotesSourceFactory.make(config: draft)
             let delta = try await source.delta(
-                previous: nil,
+                since: nil,
                 lookbackDays: max(1, draft.lookbackDays),
                 now: Date()
             )

@@ -65,8 +65,8 @@ public struct SourceDelta {
 }
 
 public protocol NotesSource {
-    /// `previous` is the opaque checkpoint returned as `head` by the last run.
-    func delta(previous: String?, lookbackDays: Int, now: Date) async throws -> SourceDelta
+    /// `since` 是上一次巡检的时间；nil 表示首次巡检（回看 lookbackDays 天）。
+    func delta(since: Date?, lookbackDays: Int, now: Date) async throws -> SourceDelta
     func fileText(path: String) async throws -> String
 }
 
@@ -115,10 +115,10 @@ public struct GitHubNotesSource: NotesSource {
         self.token = token
     }
 
-    public func delta(previous: String?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
+    public func delta(since: Date?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
         let head = try await client.headSHA(repo: repo, branch: branch, token: token)
-        let since = now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
-        var commits = (try? await client.commits(repo: repo, branch: branch, since: since, token: token)) ?? []
+        let cutoff = since ?? now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
+        var commits = (try? await client.commits(repo: repo, branch: branch, since: cutoff, token: token)) ?? []
         var files: [GitHubFileChange] = []
         if let oldest = commits.last,
            let parents = try? await client.commitParents(repo: repo, sha: oldest.sha, token: token),
@@ -145,13 +145,13 @@ public struct LocalNotesSource: NotesSource {
         self.root = root.standardizedFileURL
     }
 
-    public func delta(previous: String?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
+    public func delta(since: Date?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
             throw InspectorError.notConfigured("本地笔记目录不存在：\(root.path)")
         }
-        let since = now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
+        let cutoff = since ?? now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
 
         let skipDirs: Set<String> = [".git", ".obsidian", ".build", "node_modules", ".svn", ".hg", "Pods", "__pycache__"]
         var files: [GitHubFileChange] = []
@@ -169,7 +169,7 @@ public struct LocalNotesSource: NotesSource {
                     continue
                 }
                 guard InspectionContextBuilder.isTextPath(url.path) else { continue }
-                guard let mtime = values?.contentModificationDate, mtime > since else { continue }
+                guard let mtime = values?.contentModificationDate, mtime > cutoff else { continue }
                 let rel: String
                 if url.path.hasPrefix(root.path + "/") {
                     rel = String(url.path.dropFirst(root.path.count + 1))
@@ -181,7 +181,7 @@ public struct LocalNotesSource: NotesSource {
             }
         }
         files.sort { $0.filename < $1.filename }
-        let note = "本地目录巡检：按文件修改时间筛选变更（无 git diff），每个文件计入的新增行数为它当前的总行数。"
+        let note = "本地目录巡检：按文件修改时间筛选上次巡检以来变更的文件（首次为回看窗口；无 git diff），每个文件计入的新增行数为它当前的总行数。"
         return SourceDelta(
             head: Self.iso.string(from: now),
             commits: [],
@@ -345,11 +345,12 @@ public struct GitMirrorNotesSource: NotesSource {
         return files
     }
 
-    public func delta(previous: String?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
+    public func delta(since: Date?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
         try ensureMirror()
         let head = try resolveHead()
-        let since = ISO8601DateFormatter().string(from: now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400))
-        let commits = try parseLog(["log", "--format=%H%x1f%aI%x1f%s", "-n", "200", "--since=\(since)", head])
+        let cutoff = since ?? now.addingTimeInterval(-Double(max(1, lookbackDays)) * 86400)
+        let sinceString = ISO8601DateFormatter().string(from: cutoff)
+        let commits = try parseLog(["log", "--format=%H%x1f%aI%x1f%s", "-n", "200", "--since=\(sinceString)", head])
         var files: [GitHubFileChange] = []
         if let oldest = commits.last {
             let parentResult = try GitCLI.run(["--git-dir", mirrorDir.path, "rev-parse", "--verify", "\(oldest.sha)^"])

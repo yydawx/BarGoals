@@ -54,7 +54,8 @@ struct LocalNotesSourceTests {
         try "x".write(to: dir.appendingPathComponent("node_modules/pkg/readme.md"), atomically: true, encoding: .utf8)
 
         let source = LocalNotesSource(root: dir)
-        let delta = try await source.delta(previous: nil, lookbackDays: 1, now: now)
+        // 首次巡检：回看 lookbackDays 天
+        let delta = try await source.delta(since: nil, lookbackDays: 1, now: now)
         #expect(!delta.firstRun)
         #expect(delta.commits.isEmpty)
         #expect(delta.files.map(\.filename) == ["a.md"])
@@ -64,19 +65,16 @@ struct LocalNotesSourceTests {
         let text = try await source.fileText(path: "a.md")
         #expect(text.contains("line1"))
 
-        // 无条件：即使带着 checkpoint，窗口内文件仍然被扫到
-        let again = try await source.delta(previous: delta.head, lookbackDays: 1, now: now.addingTimeInterval(60))
-        #expect(again.files.map(\.filename) == ["a.md"])
+        // 上次巡检在 30 秒前：a.md（60 秒前修改）不算新增
+        let unchanged = try await source.delta(since: now.addingTimeInterval(-30), lookbackDays: 1, now: now.addingTimeInterval(60))
+        #expect(unchanged.isEmpty)
 
+        // 新文件在上次巡检之后修改 → 增量只包含它
         let newURL = dir.appendingPathComponent("new.md")
         try "fresh".write(to: newURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.modificationDate: now.addingTimeInterval(120)], ofItemAtPath: newURL.path)
-        let changed = try await source.delta(previous: nil, lookbackDays: 1, now: now.addingTimeInterval(180))
-        #expect(changed.files.map(\.filename) == ["a.md", "new.md"])
-
-        // 两天后：窗口内没有文件
-        let stale = try await source.delta(previous: nil, lookbackDays: 1, now: now.addingTimeInterval(2 * 86400))
-        #expect(stale.isEmpty)
+        let changed = try await source.delta(since: now.addingTimeInterval(-30), lookbackDays: 1, now: now.addingTimeInterval(180))
+        #expect(changed.files.map(\.filename) == ["new.md"])
     }
 }
 
@@ -102,7 +100,7 @@ struct GitMirrorNotesSourceTests {
 
         let source = GitMirrorNotesSource(url: work.path, branch: "main", mirrorRoot: mirrors)
         let now = Date()
-        let first = try await source.delta(previous: nil, lookbackDays: 1, now: now)
+        let first = try await source.delta(since: nil, lookbackDays: 1, now: now)
         #expect(!first.firstRun)
         #expect(first.commits.count == 1)
         #expect(first.commits[0].message == "Add first note")
@@ -111,17 +109,17 @@ struct GitMirrorNotesSourceTests {
         let text = try await source.fileText(path: "note.md")
         #expect(text.contains("note 1"))
 
-        // 无条件：带 checkpoint 再跑同一窗口，结果一致
-        let again = try await source.delta(previous: first.head, lookbackDays: 1, now: now)
-        #expect(again.commits.count == 1)
-        #expect(again.files.contains { $0.filename == "note.md" })
+        // since 在提交之后：没有新的 commit
+        let none = try await source.delta(since: now.addingTimeInterval(3600), lookbackDays: 1, now: now)
+        #expect(none.isEmpty)
 
         try "line1\nline2\nline3\n".write(to: work.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
         try "new".write(to: work.appendingPathComponent("plan.md"), atomically: true, encoding: .utf8)
         try git(["add", "."])
         try git(["commit", "-q", "-m", "Update notes"])
 
-        let second = try await source.delta(previous: first.head, lookbackDays: 1, now: now)
+        // 增量：since 在两次提交之前 → 两个提交都在范围内
+        let second = try await source.delta(since: now.addingTimeInterval(-3600), lookbackDays: 1, now: now)
         #expect(second.commits.count == 2)
         #expect(second.commits.first?.message == "Update notes")
         #expect(second.files.map(\.filename).sorted() == ["note.md", "plan.md"])
@@ -132,15 +130,15 @@ struct GitMirrorNotesSourceTests {
 private struct FakeSource: NotesSource {
     var head = "head1"
     var text = "本周学习了 QEMU 启动流程"
-    func delta(previous: String?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
-        if previous == head {
+    func delta(since: Date?, lookbackDays: Int, now: Date) async throws -> SourceDelta {
+        if since != nil {
             return SourceDelta(head: head, commits: [], files: [], firstRun: false)
         }
         return SourceDelta(
             head: head,
             commits: [GitHubCommit(sha: "c1", message: "docs: week 1", date: Date(timeIntervalSince1970: 1_800_000_000))],
             files: [GitHubFileChange(filename: "notes/week1.md", additions: 10, deletions: 1)],
-            firstRun: previous == nil
+            firstRun: true
         )
     }
     func fileText(path: String) async throws -> String { text }
