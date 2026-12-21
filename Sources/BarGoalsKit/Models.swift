@@ -55,3 +55,19 @@ public struct TodoGroups: Equatable {
         self.doneToday = doneToday
     }
 }
+
+public struct FocusSession: Identifiable, Codable, Equatable, Hashable {
+    public var id: UUID
+    public var startedAt: Date
+    public var endedAt: Date
+
+    public init(id: UUID = UUID(), startedAt: Date, endedAt: Date) {
+        self.id = id
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
+
+    public var duration: TimeInterval {
+        max(0, endedAt.timeIntervalSince(startedAt))
+    }
+}

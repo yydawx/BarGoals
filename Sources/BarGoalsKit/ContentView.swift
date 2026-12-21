@@ -1,6 +1,26 @@
 import SwiftUI
 import AppKit
 
+enum AppTab: String, CaseIterable, Identifiable {
+    case todos
+    case focus
+    case goals
+    case roadmap
+    case inspection
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .todos: return "待办"
+        case .focus: return "专注"
+        case .goals: return "目标"
+        case .roadmap: return "路线图"
+        case .inspection: return "巡检"
+        }
+    }
+}
+
 public struct ContentView: View {
     @ObservedObject var store: Store
     @ObservedObject var coordinator: InspectionCoordinator
@@ -13,6 +33,17 @@ public struct ContentView: View {
     @FocusState private var todoFieldFocused: Bool
     @Environment(\.openWindow) private var openWindow
     @State private var expandedStages: Set<UUID> = []
+    @State private var editingSessionID: UUID?
+    @State private var editingStartDate = Date()
+    @State private var editingEndDate = Date()
+    @State private var editingStartSeconds = "0"
+    @State private var editingEndSeconds = "0"
+    @State private var focusDetail = false
+    @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
+
+    private var selectedTab: AppTab {
+        AppTab(rawValue: storedTab) ?? .todos
+    }
 
     public init(store: Store, coordinator: InspectionCoordinator) {
         self.store = store
@@ -25,39 +56,25 @@ public struct ContentView: View {
         let roadmap = store.roadmap
         let report = coordinator.latestReport
         let error = coordinator.lastError
-        let hasError = !(error ?? "").isEmpty
+        let tab = selectedTab
         let scrollHeight = scrollContentHeight(
+            tab: tab,
             groups: groups,
             goals: goals,
             roadmap: roadmap,
             hasReport: report != nil,
-            hasError: hasError
+            hasError: !(error ?? "").isEmpty
         )
 
         VStack(spacing: 0) {
             header(groups)
                 .frame(height: LayoutMetrics.headerHeight)
             Divider()
+            navBar
+                .frame(height: LayoutMetrics.navBarHeight)
+            Divider()
             ScrollView(.vertical, showsIndicators: scrollHeight > LayoutMetrics.maxScrollHeight) {
-                VStack(alignment: .leading, spacing: 0) {
-                    todoSection(groups)
-                    Divider()
-                        .padding(.top, 12)
-                        .padding(.horizontal, LayoutMetrics.hPad)
-                    goalSection(goals)
-                        .padding(.top, 12)
-                    Divider()
-                        .padding(.top, 12)
-                        .padding(.horizontal, LayoutMetrics.hPad)
-                    roadmapSection(roadmap)
-                        .padding(.top, 12)
-                    Divider()
-                        .padding(.top, 12)
-                        .padding(.horizontal, LayoutMetrics.hPad)
-                    inspectionSection(report: report, error: error)
-                        .padding(.top, 12)
-                    Color.clear.frame(height: 12)
-                }
+                tabContent(tab, groups: groups, goals: goals, roadmap: roadmap, report: report, error: error)
             }
             .frame(height: min(scrollHeight, LayoutMetrics.maxScrollHeight))
             Divider()
@@ -67,7 +84,7 @@ public struct ContentView: View {
         .frame(width: LayoutMetrics.width)
         .task {
             try? await Task.sleep(for: .milliseconds(120))
-            todoFieldFocused = true
+            if selectedTab == .todos { todoFieldFocused = true }
         }
     }
 
@@ -85,6 +102,73 @@ public struct ContentView: View {
             Spacer()
         }
         .padding(.horizontal, LayoutMetrics.hPad)
+    }
+
+    // MARK: - Nav bar
+
+    private var navBar: some View {
+        HStack(spacing: 2) {
+            ForEach(AppTab.allCases) { tab in
+                let selected = tab == selectedTab
+                Button {
+                    if tab != selectedTab {
+                        focusDetail = false
+                        editingSessionID = nil
+                    }
+                    storedTab = tab.rawValue
+                } label: {
+                    Text(tab.title)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(selected ? Color.primary.opacity(0.12) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    // MARK: - Tab content
+
+    @ViewBuilder
+    private func tabContent(
+        _ tab: AppTab,
+        groups: TodoGroups,
+        goals: [Goal],
+        roadmap: Roadmap?,
+        report: InspectionReport?,
+        error: String?
+    ) -> some View {
+        switch tab {
+        case .todos:
+            todoSection(groups)
+                .padding(.bottom, 12)
+        case .focus:
+            if focusDetail {
+                focusHistoryPage
+            } else {
+                focusPage
+            }
+        case .goals:
+            goalSection(goals)
+                .padding(.top, 12)
+                .padding(.bottom, 12)
+        case .roadmap:
+            roadmapSection(roadmap)
+                .padding(.top, 12)
+                .padding(.bottom, 12)
+        case .inspection:
+            inspectionSection(report: report, error: error)
+                .padding(.top, 12)
+                .padding(.bottom, 12)
+        }
     }
 
     // MARK: - Todos
@@ -134,6 +218,433 @@ public struct ContentView: View {
             }
         }
     }
+
+    private var quickAddField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            TextField("添加今天的待办，回车保存", text: $newTodoTitle)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($todoFieldFocused)
+                .onSubmit(commitNewTodo)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+    }
+
+    // MARK: - Focus
+
+    private var focusPage: some View {
+        let sessionsToday = store.focusSessions.filter { Calendar.current.isDateInToday($0.startedAt) }
+        let todayTotal = store.todayFocusDuration()
+        return VStack(spacing: 0) {
+            if let start = store.focusStart {
+                Text("专注中")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .padding(.top, 16)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(Self.formatElapsed(context.date.timeIntervalSince(start)))
+                        .font(.system(size: 30, weight: .semibold).monospacedDigit())
+                        .frame(height: 40)
+                }
+                .padding(.top, 4)
+                Button {
+                    store.stopFocus()
+                    editingSessionID = nil
+                } label: {
+                    Label("停止", systemImage: "stop.fill")
+                        .frame(minWidth: 96)
+                }
+                .buttonStyle(.borderedProminent)
+                .frame(height: 30)
+                .padding(.top, 12)
+                Text(focusSummary(sessionsToday: sessionsToday.count, todayTotal: todayTotal))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .padding(.top, 8)
+            } else {
+                Text("今日专注")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .padding(.top, 16)
+                Text(todayTotal > 0 ? Self.formatFocusDuration(todayTotal) : "0 分钟")
+                    .font(.system(size: 30, weight: .semibold).monospacedDigit())
+                    .frame(height: 40)
+                    .padding(.top, 4)
+                Button {
+                    store.startFocus()
+                } label: {
+                    Label("开始专注", systemImage: "play.fill")
+                        .frame(minWidth: 96)
+                }
+                .buttonStyle(.borderedProminent)
+                .frame(height: 30)
+                .padding(.top, 12)
+                Text(focusSummary(sessionsToday: sessionsToday.count, todayTotal: todayTotal))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .padding(.top, 8)
+            }
+            Button {
+                editingSessionID = nil
+                focusDetail = true
+            } label: {
+                HStack(spacing: 2) {
+                    Text("历史记录与统计")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(height: 16)
+            .padding(.top, 8)
+            Color.clear.frame(height: 12)
+        }
+    }
+
+    private func focusSummary(sessionsToday: Int, todayTotal: TimeInterval) -> String {
+        if sessionsToday == 0 {
+            return "还没有专注记录，完成后可在「历史」查看"
+        }
+        return "今日 \(sessionsToday) 次 · 合计 \(Self.formatFocusDuration(todayTotal))"
+    }
+
+    // MARK: - Focus history & stats (子页面)
+
+    private var focusHistoryPage: some View {
+        let stats = focusStats()
+        let sessions = store.focusSessions.sorted { $0.startedAt > $1.startedAt }
+        return VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Text("专注记录与统计")
+                    .font(.system(size: 13, weight: .semibold))
+                HStack {
+                    Button {
+                        editingSessionID = nil
+                        focusDetail = false
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("返回")
+                                .font(.system(size: 12))
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+            .frame(height: 24)
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .padding(.top, 12)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    focusStatColumn("今日", Self.formatFocusDuration(stats.today))
+                    focusStatColumn("本周", Self.formatFocusDuration(stats.week))
+                    focusStatColumn("本月", Self.formatFocusDuration(stats.month))
+                }
+                .frame(height: 34)
+                .padding(.top, 10)
+                Text("累计 \(stats.count) 次 · 总计 \(Self.formatFocusDuration(stats.total))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .padding(.top, 4)
+                focusWeekChart
+                    .padding(.top, 8)
+            }
+            .padding(.horizontal, LayoutMetrics.hPad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if sessions.isEmpty {
+                Text("还没有专注记录")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 22)
+                    .padding(.top, 8)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(sessions) { session in
+                        focusRow(session)
+                            .frame(height: editingSessionID == session.id
+                                ? LayoutMetrics.historyEditHeight
+                                : LayoutMetrics.historyRowHeight)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+            }
+            Color.clear.frame(height: 12)
+        }
+    }
+
+    private func focusStatColumn(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var focusWeekChart: some View {
+        let days = last7FocusDays()
+        let maxDuration = max(days.map(\.duration).max() ?? 0, 1)
+        return HStack(alignment: .bottom, spacing: 6) {
+            ForEach(Array(days.enumerated()), id: \.offset) { _, day in
+                VStack(spacing: 2) {
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(day.duration > 0 ? Color.accentColor.opacity(0.85) : Color.primary.opacity(0.08))
+                            .frame(height: day.duration > 0 ? max(4, 40 * CGFloat(day.duration / maxDuration)) : 3)
+                    }
+                    .frame(height: 40)
+                    Text(day.label)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: 56)
+    }
+
+    private func focusStats() -> (count: Int, total: TimeInterval, today: TimeInterval, week: TimeInterval, month: TimeInterval) {
+        let cal = Calendar.current
+        let now = Date()
+        var total: TimeInterval = 0
+        var today: TimeInterval = 0
+        var week: TimeInterval = 0
+        var month: TimeInterval = 0
+        for session in store.focusSessions {
+            total += session.duration
+            if cal.isDateInToday(session.startedAt) { today += session.duration }
+            if cal.isDate(session.startedAt, equalTo: now, toGranularity: .weekOfYear) { week += session.duration }
+            if cal.isDate(session.startedAt, equalTo: now, toGranularity: .month) { month += session.duration }
+        }
+        return (store.focusSessions.count, total, today, week, month)
+    }
+
+    private func last7FocusDays() -> [(label: String, duration: TimeInterval)] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let weekdayLabels = ["日", "一", "二", "三", "四", "五", "六"]
+        return (0..<7).reversed().map { offset in
+            let day = cal.date(byAdding: .day, value: -offset, to: today) ?? today
+            let label = weekdayLabels[cal.component(.weekday, from: day) - 1]
+            let duration = store.focusSessions
+                .filter { cal.isDate($0.startedAt, inSameDayAs: day) }
+                .reduce(0) { $0 + $1.duration }
+            return (label, duration)
+        }
+    }
+
+    @ViewBuilder
+    private func focusRow(_ session: FocusSession) -> some View {
+        if editingSessionID == session.id {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("开始")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, alignment: .leading)
+                    DatePicker("", selection: $editingStartDate, displayedComponents: [.date, .hourAndMinute])
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                        .controlSize(.small)
+                    TextField("秒", text: $editingStartSeconds)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .multilineTextAlignment(.center)
+                        .frame(width: 34)
+                    Text("秒")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 26)
+                HStack(spacing: 6) {
+                    Text("结束")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, alignment: .leading)
+                    DatePicker("", selection: $editingEndDate, displayedComponents: [.date, .hourAndMinute])
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                        .controlSize(.small)
+                    TextField("秒", text: $editingEndSeconds)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .multilineTextAlignment(.center)
+                        .frame(width: 34)
+                    Text("秒")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 26)
+                HStack(spacing: 6) {
+                    if editingTimes == nil {
+                        Text("时间无效：结束需不早于开始，秒为 0-59")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.red)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button("取消") { editingSessionID = nil }
+                        .controlSize(.small)
+                    Button("保存") { commitFocusEdit(session) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(editingTimes == nil)
+                }
+                .frame(height: 22)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            )
+        } else {
+            HStack(spacing: 6) {
+                Text(focusRangeText(session))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(Self.formatFocusDuration(session.duration))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                Button {
+                    startEditingFocus(session)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("修改起止时间")
+                Button {
+                    store.deleteFocusSession(id: session.id)
+                    if editingSessionID == session.id { editingSessionID = nil }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("删除记录")
+            }
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("修改起止时间") {
+                    startEditingFocus(session)
+                }
+                Button("删除", role: .destructive) {
+                    store.deleteFocusSession(id: session.id)
+                }
+            }
+        }
+    }
+
+    private func startEditingFocus(_ session: FocusSession) {
+        let cal = Calendar.current
+        editingStartDate = session.startedAt
+        editingEndDate = session.endedAt
+        editingStartSeconds = String(cal.component(.second, from: session.startedAt))
+        editingEndSeconds = String(cal.component(.second, from: session.endedAt))
+        editingSessionID = session.id
+    }
+
+    private var editingTimes: (start: Date, end: Date)? {
+        guard let start = Self.composeTime(date: editingStartDate, secondsText: editingStartSeconds),
+              let end = Self.composeTime(date: editingEndDate, secondsText: editingEndSeconds),
+              end >= start else { return nil }
+        return (start, end)
+    }
+
+    private static func composeTime(date: Date, secondsText: String) -> Date? {
+        let trimmed = secondsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let seconds = Int(trimmed), (0...59).contains(seconds) else { return nil }
+        let cal = Calendar.current
+        var comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        comps.second = seconds
+        return cal.date(from: comps)
+    }
+
+    private func commitFocusEdit(_ session: FocusSession) {
+        guard let times = editingTimes else { return }
+        store.updateFocusSession(id: session.id, startedAt: times.start, endedAt: times.end)
+        editingSessionID = nil
+    }
+
+    private func focusRangeText(_ session: FocusSession) -> String {
+        let start = Self.focusStartFormatter.string(from: session.startedAt)
+        let end: String
+        if Calendar.current.isDate(session.startedAt, inSameDayAs: session.endedAt) {
+            end = Self.focusTimeFormatter.string(from: session.endedAt)
+        } else {
+            end = Self.focusStartFormatter.string(from: session.endedAt)
+        }
+        return start + "–" + end
+    }
+
+    private static func formatFocusDuration(_ duration: TimeInterval) -> String {
+        if duration < 60 { return "\(Int(duration.rounded())) 秒" }
+        let minutes = Int((duration / 60).rounded())
+        if minutes < 60 { return "\(minutes) 分钟" }
+        let h = minutes / 60
+        let m = minutes % 60
+        return m == 0 ? "\(h) 小时" : "\(h) 小时 \(m) 分"
+    }
+
+    private static func formatElapsed(_ elapsed: TimeInterval) -> String {
+        let total = max(0, Int(elapsed))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    private static let focusStartFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "M/d HH:mm"
+        return f
+    }()
+
+    private static let focusTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 
     // MARK: - Goals
 
@@ -188,25 +699,6 @@ public struct ContentView: View {
                     .padding(.top, 4)
             }
         }
-    }
-
-    private var quickAddField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "plus")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-            TextField("添加今天的待办，回车保存", text: $newTodoTitle)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($todoFieldFocused)
-                .onSubmit(commitNewTodo)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-        )
     }
 
     private var goalForm: some View {
@@ -288,7 +780,7 @@ public struct ContentView: View {
                 .padding(.horizontal, LayoutMetrics.hPad)
                 .padding(.top, 8)
             } else {
-                Text("还没有学习路线，在设置里从仓库导入")
+                Text("还没有学习路线，在设置里贴文字导入")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(height: 22)
@@ -477,62 +969,80 @@ public struct ContentView: View {
         return Self.shortDateFormatter.string(from: todo.createdAt)
     }
 
-    /// 与各视图内写死的 padding / 行高保持一致。
+    /// 与各页视图里写死的 padding / 行高保持一致。
     private func scrollContentHeight(
+        tab: AppTab,
         groups: TodoGroups,
         goals: [Goal],
         roadmap: Roadmap?,
         hasReport: Bool,
         hasError: Bool
     ) -> CGFloat {
-        var height: CGFloat = 12 + 30
-        if !groups.active.isEmpty {
-            height += 6 + CGFloat(groups.active.count) * LayoutMetrics.todoRowHeight
-        }
-        if !groups.doneToday.isEmpty {
-            height += 10 + 18 + CGFloat(groups.doneToday.count) * LayoutMetrics.doneRowHeight
-        }
-        // divider + 目标区
-        height += 12 + 1
-        height += 12 + 24
-        if showGoalForm {
-            height += 8 + LayoutMetrics.goalFormHeight
-        }
-        if !goals.isEmpty {
-            height += 8
-                + CGFloat(goals.count) * LayoutMetrics.goalCardHeight
-                + CGFloat(max(goals.count - 1, 0)) * LayoutMetrics.goalCardSpacing
-        } else if !showGoalForm {
-            height += 4 + 22
-        }
-        // divider + 路线图区
-        height += 12 + 1
-        height += 12 + 24
-        if let roadmap, !roadmap.stages.isEmpty {
-            height += 8
-            for (index, stage) in roadmap.stages.enumerated() {
-                if index > 0 { height += LayoutMetrics.stageSpacing }
-                height += LayoutMetrics.stageRowHeight
-                if expandedStages.contains(stage.id) {
-                    height += CGFloat(stage.items.count) * LayoutMetrics.stageItemRowHeight
-                }
+        var height: CGFloat
+        switch tab {
+        case .todos:
+            height = 12 + 30
+            if !groups.active.isEmpty {
+                height += 6 + CGFloat(groups.active.count) * LayoutMetrics.todoRowHeight
             }
-        } else {
-            height += 4 + 22
+            if !groups.doneToday.isEmpty {
+                height += 10 + 18 + CGFloat(groups.doneToday.count) * LayoutMetrics.doneRowHeight
+            }
+            height += 12
+        case .focus:
+            if focusDetail {
+                let count = store.focusSessions.count
+                let editingOpen = editingSessionID != nil && store.focusSessions.contains(where: { $0.id == editingSessionID })
+                height = 12 + 24
+                height += 10 + 34 + 4 + 16 + 8 + 56
+                if count == 0 {
+                    height += 8 + 22
+                } else {
+                    height += 8 + CGFloat(count) * LayoutMetrics.historyRowHeight
+                    if editingOpen {
+                        height += LayoutMetrics.historyEditHeight - LayoutMetrics.historyRowHeight
+                    }
+                }
+                height += 12
+            } else {
+                height = LayoutMetrics.focusPageHeight
+            }
+        case .goals:
+            height = 12 + 24
+            if showGoalForm {
+                height += 8 + LayoutMetrics.goalFormHeight
+            }
+            if !goals.isEmpty {
+                height += 8
+                    + CGFloat(goals.count) * LayoutMetrics.goalCardHeight
+                    + CGFloat(max(goals.count - 1, 0)) * LayoutMetrics.goalCardSpacing
+            } else if !showGoalForm {
+                height += 4 + 22
+            }
+            height += 12
+        case .roadmap:
+            height = 12 + 24
+            if let roadmap, !roadmap.stages.isEmpty {
+                height += 8
+                for (index, stage) in roadmap.stages.enumerated() {
+                    if index > 0 { height += LayoutMetrics.stageSpacing }
+                    height += LayoutMetrics.stageRowHeight
+                    if expandedStages.contains(stage.id) {
+                        height += CGFloat(stage.items.count) * LayoutMetrics.stageItemRowHeight
+                    }
+                }
+            } else {
+                height += 4 + 22
+            }
+            height += 12
+        case .inspection:
+            height = 12 + 24
+            height += hasReport ? (4 + LayoutMetrics.inspectionCardHeight) : (4 + 22)
+            if hasError {
+                height += 4 + 18
+            }
+            height += 12
         }
-        // divider + 巡检区
-        height += 12 + 1
-        height += 12 + 24
-        if hasReport {
-            height += 4 + LayoutMetrics.inspectionCardHeight
-        } else {
-            height += 4 + 22
-        }
-        if hasError {
-            height += 4 + 18
-        }
-        // 底部留白
-        height += 12
         return height + 2
     }
 

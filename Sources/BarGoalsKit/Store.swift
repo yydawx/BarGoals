@@ -6,6 +6,8 @@ public final class Store: ObservableObject {
     @Published public private(set) var todos: [Todo] = []
     @Published public private(set) var goals: [Goal] = []
     @Published public private(set) var roadmap: Roadmap?
+    @Published public private(set) var focusSessions: [FocusSession] = []
+    @Published public private(set) var focusStart: Date?
 
     public let fileURL: URL
 
@@ -16,6 +18,8 @@ public final class Store: ObservableObject {
         var todos: [Todo]
         var goals: [Goal]
         var roadmap: Roadmap?
+        var focusSessions: [FocusSession]?
+        var focusStart: Date?
     }
 
     private static let encoder: JSONEncoder = {
@@ -154,6 +158,47 @@ public final class Store: ObservableObject {
         }
     }
 
+    // MARK: - Focus
+
+    public func startFocus() {
+        guard focusStart == nil else { return }
+        focusStart = now()
+        save()
+    }
+
+    @discardableResult
+    public func stopFocus() -> FocusSession? {
+        guard let start = focusStart else { return nil }
+        focusStart = nil
+        let end = max(now(), start)
+        let session = FocusSession(startedAt: start, endedAt: end)
+        focusSessions.append(session)
+        save()
+        return session
+    }
+
+    public func updateFocusSession(id: UUID, startedAt: Date, endedAt: Date) {
+        guard let index = focusSessions.firstIndex(where: { $0.id == id }) else { return }
+        let end = max(endedAt, startedAt)
+        guard focusSessions[index].startedAt != startedAt || focusSessions[index].endedAt != end else { return }
+        focusSessions[index].startedAt = startedAt
+        focusSessions[index].endedAt = end
+        save()
+    }
+
+    public func deleteFocusSession(id: UUID) {
+        let before = focusSessions.count
+        focusSessions.removeAll { $0.id == id }
+        if focusSessions.count != before { save() }
+    }
+
+    public func todayFocusDuration(now reference: Date? = nil) -> TimeInterval {
+        let ref = reference ?? now()
+        return focusSessions
+            .filter { calendar.isDate($0.startedAt, inSameDayAs: ref) }
+            .reduce(0) { $0 + $1.duration }
+    }
+
     // MARK: - Import
 
     @discardableResult
@@ -212,6 +257,8 @@ public final class Store: ObservableObject {
             todos = file.todos
             goals = file.goals
             roadmap = file.roadmap
+            focusSessions = file.focusSessions ?? []
+            focusStart = file.focusStart
         } catch {
             let stamp = Int(Date().timeIntervalSince1970)
             let backup = fileURL
@@ -224,7 +271,13 @@ public final class Store: ObservableObject {
 
     private func save() {
         do {
-            let data = try Self.encoder.encode(StoreFile(todos: todos, goals: goals, roadmap: roadmap))
+            let data = try Self.encoder.encode(StoreFile(
+                todos: todos,
+                goals: goals,
+                roadmap: roadmap,
+                focusSessions: focusSessions.isEmpty ? nil : focusSessions,
+                focusStart: focusStart
+            ))
             try data.write(to: fileURL, options: .atomic)
         } catch {
             NSLog("BarGoals: 保存失败：\(error)")
