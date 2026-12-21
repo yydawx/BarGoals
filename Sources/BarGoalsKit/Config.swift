@@ -9,6 +9,7 @@ public enum AppPaths {
     public static var configFile: URL { supportDir.appendingPathComponent("config.json") }
     public static var stateFile: URL { supportDir.appendingPathComponent("state.json") }
     public static var reportsDir: URL { supportDir.appendingPathComponent("reports", isDirectory: true) }
+    public static var mirrorsDir: URL { supportDir.appendingPathComponent("mirrors", isDirectory: true) }
     public static var promptFile: URL { supportDir.appendingPathComponent("prompt.md") }
 }
 

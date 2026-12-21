@@ -3,11 +3,11 @@
 # BarGoals
 
 **常驻菜单栏的待办 · 专注计时 · 目标 · 学习路线 · AI 巡检**
-*A tiny native macOS menu bar app for daily todos, focus timer, goals, learning roadmap — with scheduled AI review of your GitHub notes.*
+*A tiny native macOS menu bar app for daily todos, focus timer, goals, learning roadmap — with scheduled AI review of your notes (GitHub, CNB, or a local folder).*
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue?style=flat-square)
 ![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.3.1-green?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.3.2-green?style=flat-square)
 ![Zero deps](https://img.shields.io/badge/dependencies-none-lightgrey?style=flat-square)
 
 [简体中文](#中文) · [English](#english)
@@ -41,8 +41,8 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
   - **完成历史与统计**：今日 / 本周 / 本月 / 累计完成数、近 7 天完成柱状图、全部已完成待办列表（可删除）
   - **AI 规划今日待办**：填「今日空闲小时数」（支持小数）+ 可选提示词（留空用默认策略），DeepSeek 结合目标 / 路线图 / 已有待办规划 2–8 条（带预计时长与理由）→ 勾选审核 → 导入所选
 - **专注** — 开始 / 停止计时，大字实时走秒；今日次数与合计；计时中状态持久化（重启不断档）。「历史记录与统计 ›」子页：今日 / 本周 / 本月 / 累计 + 近 7 天柱状图 + 全部记录，✎ 可修改**起止时间（日期 + 时分 + 秒）**、× 删除
-- **目标** — 标题、截止倒计时（逾期标红）、拖动滑块调进度（5% 步进）、悬停删除；`+` 添加（可选截止日期）
-- **路线图** — 学习路线：阶段进度条 + 完成计数，点开阶段勾选条目
+- **目标** — 标题、截止倒计时（逾期标红）、拖动滑块调进度（5% 步进）、悬停删除；`+` 添加（可选截止日期）；文字可选中复制
+- **路线图** — 学习路线：阶段进度条 + 完成计数，点箭头展开/收起并勾选条目；阶段名与条目文字均可选中复制
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
 - **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
 - 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
@@ -50,14 +50,15 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 ### AI 巡检是怎么工作的
 
 - 每天固定时刻（默认 22:30，可改）自动巡检；启动时若已过点会补跑；断网 / 睡眠后同样补跑
-- **只取增量**：本地记录上次巡检到的 commit SHA，下次用 GitHub compare 取差异；首次巡检回看 7 天
+- **巡检资料位置可配置**：GitHub 仓库（链接或 `owner/name`，REST API）、CNB 等任意可 clone 的 git 仓库（本地镜像 + git diff 取增量）、或本地笔记目录（按文件修改时间筛选变更）；公开仓库不需要 token
+- **只取增量**：本地记录上次巡检到的检查点（commit SHA / 本地时间戳），下次只取增量；首次巡检回看 7 天
 - **客观数字代码算**（提交数、活跃天数、增删行数、变更文件与目录分布），**主观评价交给 DeepSeek**（JSON 模式）：一句话总结、学习量等级（A/B/C/D）+ 评语、0–5 条建议、每个目标的建议进度、路线图条目的建议完成
 - 送给 LLM 的上下文有上限：提交 / 文件列表各最多 60 条，最多 12 个文件片段（各 30 行、1600 字符）
 - 历史报告存 `reports/`（保留最近 20 份）；system prompt 可用 `prompt.md` 外置覆盖，调 prompt 不用重新编译
 
 ```mermaid
 flowchart LR
-    A[(GitHub 笔记仓库)] -->|compare 增量<br/>commits + files| B[客观指标<br/>提交 / 活跃天 / 行数]
+    A[(巡检资料位置<br/>GitHub · CNB · 本地目录)] -->|增量：commits / 变更文件| B[客观指标<br/>提交 / 活跃天 / 行数]
     A -->|文件片段截断| C[上下文组装]
     B --> C
     D[目标 · 路线图 · 待办] --> C
@@ -97,7 +98,7 @@ make run       # 构建并启动
 make install   # 可选：拷到 /Applications（之后可在 系统设置 → 通用 → 登录项 开启自启）
 ```
 
-首次使用：面板右下角齿轮 → 填 DeepSeek API Key（默认模型 `deepseek-flash`）与 GitHub 仓库 → 点「测试连接」→ 保存。
+首次使用：面板右下角齿轮 → 填 DeepSeek API Key（默认模型 `deepseek-flash`）与巡检资料位置（GitHub / CNB / 本地目录）→ 点「测试资料源连接」→ 保存。
 
 ### 配置（`config.json`）
 
@@ -105,10 +106,10 @@ make install   # 可选：拷到 /Applications（之后可在 系统设置 → �
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `repo` | `""` | GitHub 笔记仓库 `owner/name` |
+| `repo` | `""` | 巡检资料位置：GitHub 链接或 `owner/name`、其他 git 仓库 URL（如 `https://cnb.cool/x/y`）、或本地目录路径（如 `~/notes`） |
 | `branch` | `main` | 分支 |
 | `notesPath` | `""` | 笔记子目录过滤（留空 = 全仓库） |
-| `githubToken` | `""` | PAT；私有库必需，公开库也建议填（避免匿名限流） |
+| `githubToken` | `""` | 可选：仅 GitHub 私有库、或为避免匿名限流时需要；公开仓库、CNB、本地目录可留空 |
 | `inspectHour` / `inspectMinute` | `22` / `30` | 每日巡检时刻 |
 | `llmBaseURL` | `https://api.deepseek.com` | OpenAI 兼容 API 地址 |
 | `llmModel` | `deepseek-flash` | 模型名 |
@@ -144,7 +145,7 @@ swift run bargoals-harness show-report                # 打印最近一份报告
 
 ```
 Sources/BarGoalsKit/       模型与 Store（JSON 持久化）、ContentView 及界面、
-                           Config / GitHubClient / LLMClient / InspectorEngine /
+                           Config / GitHubClient / NotesSources / LLMClient / InspectorEngine /
                            ImportEngine / TodoPlanner / Coordinator
 Sources/BarGoals/          @main 菜单栏入口（MenuBarExtra + Window + Settings）
 Sources/bargoals-harness/  巡检 / 导入调试 CLI
@@ -170,8 +171,8 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
   - **Completion history & stats**: today / this week / this month / all-time counts, last-7-day bar chart, list of all completed todos (deletable)
   - **AI plan today's todos**: enter free hours (decimals OK) + optional prompt (default strategy if empty); DeepSeek plans 2–8 items with estimated minutes and reasons from your goals / roadmap / existing todos → review & toggle → import selected
 - **Focus** — start/stop timer with big live readout; today's count & total; running state persists across restarts. "History & stats ›" sub-page: today / week / month / total + 7-day chart + all sessions; ✎ edits **start/end time (date + hour:minute + seconds)**, × deletes
-- **Goals** — title, deadline countdown (overdue in red), slider progress (5% steps), hover delete; `+` to add (optional deadline)
-- **Roadmap** — learning roadmap with per-stage progress bars; expand a stage to check off items
+- **Goals** — title, deadline countdown (overdue in red), slider progress (5% steps), hover delete; `+` to add (optional deadline); text is selectable
+- **Roadmap** — learning roadmap with per-stage progress bars; expand a stage with the chevron to check off items; stage and item text is selectable
 - **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"
 - **AI suggestions never auto-apply**: each goal-progress / roadmap-item suggestion must be explicitly applied or ignored in the report window
 - Menu bar label shows remaining todo count; footer gear opens Settings, `⋯` reveals the data file or quits
@@ -179,7 +180,8 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 ### How AI inspection works
 
 - Runs daily at a fixed time (default 22:30, configurable); catches up on launch if overdue; resumes after sleep/offline
-- **Incremental only**: stores the last inspected commit SHA and diffs with GitHub compare; first run looks back 7 days
+- **Configurable notes location**: a GitHub repo (URL or `owner/repo`, REST API), any clonable git repo such as CNB (local mirror + git diff), or a local notes folder (changed files by mtime). Public repos need no token.
+- **Incremental only**: stores the last checkpoint (commit SHA / local timestamp) and diffs from it; first run looks back 7 days
 - **Objective metrics computed in code** (commits, active days, added/deleted lines, changed files & top paths); **qualitative review by DeepSeek** (JSON mode): one-line summary, learning-volume grade (A/B/C/D) + comment, 0–5 findings, suggested goal progress, suggested roadmap item completion
 - Bounded context: up to 60 commits, 60 files, 12 file excerpts (30 lines / 1600 chars each)
 - Reports kept in `reports/` (latest 20); override the system prompt via `prompt.md` without rebuilding
@@ -213,7 +215,7 @@ make run       # build and launch
 make install   # optional: copy to /Applications (then enable in Login Items)
 ```
 
-First run: gear icon in the popover footer → enter your DeepSeek API key (default model `deepseek-flash`) and GitHub repo → "Test connection" → Save.
+First run: gear icon in the popover footer → enter your DeepSeek API key (default model `deepseek-flash`) and notes location (GitHub / CNB / local folder) → "Test source connection" → Save.
 
 ### Data files (`~/Library/Application Support/BarGoals/`)
 
@@ -242,7 +244,7 @@ swift run bargoals-harness show-report                # print latest report JSON
 
 ```
 Sources/BarGoalsKit/       models & Store (JSON persistence), views, Config,
-                           GitHubClient / LLMClient / InspectorEngine /
+                           GitHubClient / NotesSources / LLMClient / InspectorEngine /
                            ImportEngine / TodoPlanner / Coordinator
 Sources/BarGoals/          @main menu bar entry (MenuBarExtra + Window + Settings)
 Sources/bargoals-harness/  inspection/import debug CLI

@@ -142,7 +142,8 @@ public enum PromptBuilder {
         files: [GitHubFileChange],
         excerpts: [FileExcerpt],
         firstRun: Bool,
-        lookbackDays: Int
+        lookbackDays: Int,
+        note: String? = nil
     ) -> String {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
@@ -177,6 +178,9 @@ public enum PromptBuilder {
         out += "提交数 \(metrics.commits) · 活跃天数 \(metrics.activeDays) · 新增 \(metrics.additions) 行 · 删除 \(metrics.deletions) 行 · 变更文件 \(metrics.filesChanged) 个\n"
         if !metrics.topPaths.isEmpty {
             out += "主要改动位置：\(metrics.topPaths.joined(separator: "；"))\n"
+        }
+        if let note, !note.isEmpty {
+            out += "说明：\(note)\n"
         }
         out += "\n"
 
@@ -368,25 +372,20 @@ public struct InspectionOutcome {
 
 public struct InspectorEngine {
     public var config: AppConfig
-    public var github: GitHubAPI
     public var calendar: Calendar
     public var promptOverrideURL: URL?
+    public var source: NotesSource?
 
     public init(
         config: AppConfig,
-        github: GitHubAPI = GitHubClient(),
         calendar: Calendar = .current,
-        promptOverrideURL: URL? = AppPaths.promptFile
+        promptOverrideURL: URL? = AppPaths.promptFile,
+        source: NotesSource? = nil
     ) {
         self.config = config
-        self.github = github
         self.calendar = calendar
         self.promptOverrideURL = promptOverrideURL
-    }
-
-    private var token: String? {
-        let t = config.githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
+        self.source = source
     }
 
     private var notesPrefix: String {
@@ -408,65 +407,41 @@ public struct InspectorEngine {
         llm: LLMCompleting? = nil,
         dryRun: Bool = false
     ) async throws -> InspectionOutcome {
-        let repo = config.repo.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !repo.isEmpty else { throw InspectorError.notConfigured("GitHub 仓库未配置") }
+        let source = try self.source ?? NotesSourceFactory.make(config: config)
+        let delta = try await source.delta(
+            previous: state.lastCheckedSHA,
+            lookbackDays: config.lookbackDays,
+            now: now
+        )
 
-        let head = try await github.headSHA(repo: repo, branch: config.branch, token: token)
-
-        var commits: [GitHubCommit] = []
-        var files: [GitHubFileChange] = []
-        var firstRun = false
-
-        if let base = state.lastCheckedSHA {
-            if base == head {
-                let metrics = InspectionMetrics(windowEnd: now, firstRun: false)
-                let report = InspectionReport(
-                    createdAt: now,
-                    summary: "自上次巡检以来没有新的笔记提交。",
-                    grade: "—",
-                    learningComment: "本周期笔记仓库没有新提交，如果有学习但没记笔记，可以考虑补记。",
-                    findings: [],
-                    metrics: metrics
-                )
-                var newState = state
-                newState.lastInspectionAt = now
-                return InspectionOutcome(
-                    report: dryRun ? nil : report,
-                    newState: newState,
-                    systemPrompt: "",
-                    userPrompt: "",
-                    skippedNoChanges: true
-                )
-            }
-            do {
-                let cmp = try await github.compare(repo: repo, base: base, head: head, token: token)
-                commits = cmp.commits
-                files = cmp.files
-            } catch {
-                // base 可能因 force-push 已不存在，退化为首次巡检
-                firstRun = true
-            }
-        } else {
-            firstRun = true
+        if delta.isEmpty {
+            let metrics = InspectionMetrics(windowEnd: now, firstRun: delta.firstRun)
+            let report = InspectionReport(
+                createdAt: now,
+                summary: delta.firstRun ? "回看窗口内没有发现可巡检的笔记。" : "自上次巡检以来没有新的笔记变更。",
+                grade: "—",
+                learningComment: delta.firstRun
+                    ? "回看窗口内没有找到新近修改的笔记，可以检查资料位置或先写点东西。"
+                    : "本周期没有检测到新的笔记变更，如果有学习但没记笔记，可以考虑补记。",
+                findings: [],
+                metrics: metrics
+            )
+            var newState = state
+            newState.lastInspectionAt = now
+            return InspectionOutcome(
+                report: dryRun ? nil : report,
+                newState: newState,
+                systemPrompt: "",
+                userPrompt: "",
+                skippedNoChanges: true
+            )
         }
 
-        if firstRun {
-            let since = calendar.date(byAdding: .day, value: -max(1, config.lookbackDays), to: now) ?? now
-            commits = (try? await github.commits(repo: repo, branch: config.branch, since: since, token: token)) ?? []
-            if let oldest = commits.last,
-               let parents = try? await github.commitParents(repo: repo, sha: oldest.sha, token: token),
-               let parent = parents.first,
-               let cmp = try? await github.compare(repo: repo, base: parent, head: head, token: token) {
-                files = cmp.files
-                if commits.isEmpty { commits = cmp.commits }
-            }
-        }
-
-        files = filterNotesPath(files)
+        let files = filterNotesPath(delta.files)
         let metrics = InspectionContextBuilder.metrics(
-            commits: commits,
+            commits: delta.commits,
             files: files,
-            firstRun: firstRun,
+            firstRun: delta.firstRun,
             now: now,
             calendar: calendar
         )
@@ -477,7 +452,7 @@ public struct InspectorEngine {
         )
         var excerpts: [FileExcerpt] = []
         for path in excerptPaths {
-            if let text = try? await github.fileText(repo: repo, path: path, ref: head, token: token) {
+            if let text = try? await source.fileText(path: path) {
                 excerpts.append(FileExcerpt(
                     path: path,
                     text: InspectionContextBuilder.excerpt(text: text, maxLines: max(1, config.excerptLines))
@@ -492,11 +467,12 @@ public struct InspectorEngine {
             goals: goals,
             roadmap: roadmap,
             metrics: metrics,
-            commits: commits,
+            commits: delta.commits,
             files: files,
             excerpts: excerpts,
-            firstRun: firstRun,
-            lookbackDays: config.lookbackDays
+            firstRun: delta.firstRun,
+            lookbackDays: config.lookbackDays,
+            note: delta.note
         )
 
         if dryRun {
@@ -524,7 +500,7 @@ public struct InspectorEngine {
             roadmapSuggestions: parsed.roadmapSuggestions
         )
         var newState = state
-        newState.lastCheckedSHA = head
+        newState.lastCheckedSHA = delta.head
         newState.lastInspectionAt = now
         return InspectionOutcome(
             report: report,

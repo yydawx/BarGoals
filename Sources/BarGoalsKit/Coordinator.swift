@@ -151,15 +151,20 @@ public final class InspectionCoordinator: ObservableObject {
         }
     }
 
-    public func testGitHub(draft: AppConfig) async -> String {
+    public func testSource(draft: AppConfig) async -> String {
         do {
-            let token = draft.githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            let sha = try await GitHubClient().headSHA(
-                repo: draft.repo.trimmingCharacters(in: .whitespacesAndNewlines),
-                branch: draft.branch,
-                token: token.isEmpty ? nil : token
+            let source = try NotesSourceFactory.make(config: draft)
+            let delta = try await source.delta(
+                previous: nil,
+                lookbackDays: max(1, draft.lookbackDays),
+                now: Date()
             )
-            return "✓ 连接成功：最新提交 \(sha.prefix(7))"
+            var parts: [String] = []
+            if !delta.commits.isEmpty {
+                parts.append("\(delta.commits.count) 个提交")
+            }
+            parts.append("\(delta.files.count) 个变更文件")
+            return "✓ 连接成功：回看期内 " + parts.joined(separator: "、")
         } catch {
             return "✗ " + Self.describe(error)
         }

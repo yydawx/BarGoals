@@ -150,18 +150,14 @@ struct HarnessMain {
     static func doctor() async {
         let config = ConfigStore.load()
         print("配置文件：\(AppPaths.configFile.path)")
-        print("仓库：\(config.repo.isEmpty ? "（未配置）" : config.repo)@\(config.branch)")
+        print("巡检资料位置：\(config.repo.isEmpty ? "（未配置）" : config.repo) 分支：\(config.branch)")
         print("LLM：\(config.llmBaseURL) / \(config.llmModel)，API Key：\(config.llmAPIKey.isEmpty ? "未配置" : "已配置")")
         do {
-            let token = config.githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            let sha = try await GitHubClient().headSHA(
-                repo: config.repo.trimmingCharacters(in: .whitespacesAndNewlines),
-                branch: config.branch,
-                token: token.isEmpty ? nil : token
-            )
-            print("GitHub ✓ 最新提交 \(sha.prefix(7))")
+            let source = try NotesSourceFactory.make(config: config)
+            let delta = try await source.delta(previous: nil, lookbackDays: max(1, config.lookbackDays), now: Date())
+            print("资料源 ✓ 回看期内 \(delta.commits.count) 个提交 / \(delta.files.count) 个变更文件")
         } catch {
-            print("GitHub ✗ \(error.localizedDescription)")
+            print("资料源 ✗ \(error.localizedDescription)")
         }
         do {
             let reply = try await DeepSeekClient(config: config).complete(system: "", user: "请只回复 pong", jsonMode: false)

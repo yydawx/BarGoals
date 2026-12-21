@@ -52,15 +52,7 @@ public enum GitHubError: LocalizedError {
     }
 }
 
-public protocol GitHubAPI {
-    func headSHA(repo: String, branch: String, token: String?) async throws -> String
-    func compare(repo: String, base: String, head: String, token: String?) async throws -> GitHubCompareResult
-    func commits(repo: String, branch: String, since: Date, token: String?) async throws -> [GitHubCommit]
-    func commitParents(repo: String, sha: String, token: String?) async throws -> [String]
-    func fileText(repo: String, path: String, ref: String, token: String?) async throws -> String
-}
-
-public struct GitHubClient: GitHubAPI {
+public struct GitHubClient {
     private let session: URLSession
 
     public init(session: URLSession? = nil) {

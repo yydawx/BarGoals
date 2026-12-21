@@ -1208,7 +1208,7 @@ public struct ContentView: View {
                 .padding(.horizontal, LayoutMetrics.hPad)
                 .padding(.top, 4)
             } else {
-                Text(coordinator.config.isInspectionConfigured ? "还没有巡检记录" : "先在设置里配置 DeepSeek 与笔记仓库")
+                Text(coordinator.config.isInspectionConfigured ? "还没有巡检记录" : "先在设置里配置 DeepSeek 与巡检资料位置")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(height: 22)
