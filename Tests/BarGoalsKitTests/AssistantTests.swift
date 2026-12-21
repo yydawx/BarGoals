@@ -42,6 +42,13 @@ struct AssistantTests {
         #expect(parsed.actions[0].progress == 0.5)
     }
 
+    @Test func systemPromptsDistinguishDiscussionFromCommands() {
+        #expect(AssistantPromptBuilder.system.contains("商量"))
+        #expect(AssistantPromptBuilder.system.contains("命令"))
+        #expect(ChatPromptBuilder.system.contains("商量"))
+        #expect(ChatPromptBuilder.system.contains("命令"))
+    }
+
     @Test func parserRejectsGarbage() {
         #expect(throws: (any Error).self) {
             _ = try AssistantParser.parse("not json")
