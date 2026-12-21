@@ -133,12 +133,14 @@ public struct ChatMessage: Codable, Equatable, Identifiable {
     public var id: UUID
     public var role: String
     public var content: String
+    public var imageFile: String?
     public var createdAt: Date
 
-    public init(id: UUID = UUID(), role: String, content: String, createdAt: Date = Date()) {
+    public init(id: UUID = UUID(), role: String, content: String, imageFile: String? = nil, createdAt: Date = Date()) {
         self.id = id
         self.role = role
         self.content = content
+        self.imageFile = imageFile
         self.createdAt = createdAt
     }
 }

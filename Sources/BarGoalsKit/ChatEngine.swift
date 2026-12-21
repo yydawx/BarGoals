@@ -64,7 +64,7 @@ public enum ChatPromptBuilder {
         out += "## 对话记录\n"
         for message in history {
             let who = message.role == "user" ? "用户" : "助手"
-            out += "\(who)：\(message.content)\n\n"
+            out += "\(who)：\(message.content)\(message.imageFile != nil ? "（附了一张图片）" : "")\n\n"
         }
         out += "请针对最后一条用户消息作答。"
         return out

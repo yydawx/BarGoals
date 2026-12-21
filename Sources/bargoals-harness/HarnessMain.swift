@@ -184,9 +184,23 @@ struct HarnessMain {
 
     @MainActor
     static func runAsk(_ args: [String]) async {
+        var args = args
+        var imageData: Data?
+        var imageMime = "image/png"
+        if let idx = args.firstIndex(of: "--image"), idx + 1 < args.count {
+            let path = (args[idx + 1] as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: path)
+            imageData = try? Data(contentsOf: url)
+            switch url.pathExtension.lowercased() {
+            case "jpg", "jpeg": imageMime = "image/jpeg"
+            case "gif": imageMime = "image/gif"
+            default: imageMime = "image/png"
+            }
+            args.removeSubrange(idx...(idx + 1))
+        }
         let text = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-            print("用法: bargoals-harness ask <消息>")
+        guard !text.isEmpty || imageData != nil else {
+            print("用法: bargoals-harness ask [--image 图片路径] <消息>")
             return
         }
         let config = ConfigStore.load()
@@ -206,6 +220,8 @@ struct HarnessMain {
             let raw = try await DeepSeekClient(config: config).complete(
                 system: AssistantPromptBuilder.system,
                 user: prompt,
+                imageData: imageData,
+                imageMime: imageMime,
                 jsonMode: true
             )
             let parsed = try AssistantParser.parse(raw)

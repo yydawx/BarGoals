@@ -1,9 +1,14 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 public struct ReportView: View {
     @ObservedObject var store: Store
     @ObservedObject var coordinator: InspectionCoordinator
     @State private var chatInput = ""
+    @State private var chatImageData: Data?
+    @State private var chatImageName: String?
+    @State private var chatImageMime = "image/png"
 
     public init(store: Store, coordinator: InspectionCoordinator) {
         self.store = store
@@ -181,45 +186,116 @@ public struct ReportView: View {
         let isUser = message.role == "user"
         return HStack {
             if isUser { Spacer(minLength: 40) }
-            Text(message.content)
-                .font(.system(size: 12.5))
-                .textSelection(.enabled)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isUser ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
-                )
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+                if let file = message.imageFile,
+                   let image = NSImage(contentsOf: AppPaths.imagesDir.appendingPathComponent(file)) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 220, maxHeight: 160)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                if !message.content.isEmpty {
+                    Text(message.content)
+                        .font(.system(size: 12.5))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isUser ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+            )
             if !isUser { Spacer(minLength: 40) }
         }
     }
 
     private var chatInputBar: some View {
-        HStack(spacing: 8) {
-            TextField("和巡检结果继续对话：解释你的情况或提问…", text: $chatInput)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12.5))
-                .onSubmit(sendChat)
+        VStack(spacing: 6) {
+            if let data = chatImageData, let image = NSImage(data: data) {
+                HStack(spacing: 6) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 44, height: 32)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    Text(chatImageName ?? "图片")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Button {
+                        chatImageData = nil
+                        chatImageName = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                }
+            }
+            HStack(spacing: 8) {
+                Button {
+                    pickChatImage()
+                } label: {
+                    Image(systemName: "photo")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("添加图片")
                 .disabled(coordinator.isChatting)
-            Button("发送", action: sendChat)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(
-                    coordinator.isChatting
-                        || chatInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                )
+                TextField("和巡检结果继续对话：解释你的情况或提问…", text: $chatInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5))
+                    .onSubmit(sendChat)
+                    .disabled(coordinator.isChatting)
+                Button("发送", action: sendChat)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(
+                        coordinator.isChatting
+                            || (chatInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                && chatImageData == nil)
+                    )
+            }
         }
         .padding(.horizontal, 16)
-        .frame(height: 40)
+        .padding(.vertical, 8)
+    }
+
+    private func pickChatImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
+            chatImageData = data
+            chatImageName = url.lastPathComponent
+            switch url.pathExtension.lowercased() {
+            case "jpg", "jpeg": chatImageMime = "image/jpeg"
+            case "gif": chatImageMime = "image/gif"
+            case "webp": chatImageMime = "image/webp"
+            default: chatImageMime = "image/png"
+            }
+        }
     }
 
     private func sendChat() {
         let text = chatInput
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || chatImageData != nil else { return }
         Task {
-            let ok = await coordinator.sendChatMessage(text)
-            if ok { chatInput = "" }
+            let ok = await coordinator.sendChatMessage(text, imageData: chatImageData, imageMime: chatImageMime)
+            if ok {
+                chatInput = ""
+                chatImageData = nil
+                chatImageName = nil
+            }
         }
     }
 

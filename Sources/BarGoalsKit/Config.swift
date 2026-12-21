@@ -12,6 +12,7 @@ public enum AppPaths {
     public static var mirrorsDir: URL { supportDir.appendingPathComponent("mirrors", isDirectory: true) }
     public static var promptFile: URL { supportDir.appendingPathComponent("prompt.md") }
     public static var assistantChatFile: URL { supportDir.appendingPathComponent("assistant.json") }
+    public static var imagesDir: URL { supportDir.appendingPathComponent("images", isDirectory: true) }
 }
 
 public struct AppConfig: Codable, Equatable {

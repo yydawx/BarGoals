@@ -46,6 +46,16 @@ public struct DeepSeekClient: LLMCompleting {
     }
 
     public func complete(system: String, user: String, jsonMode: Bool) async throws -> String {
+        try await complete(system: system, user: user, imageData: nil, imageMime: "image/png", jsonMode: jsonMode)
+    }
+
+    public func complete(
+        system: String,
+        user: String,
+        imageData: Data?,
+        imageMime: String,
+        jsonMode: Bool
+    ) async throws -> String {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw LLMError.notConfigured }
         let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -54,11 +64,20 @@ public struct DeepSeekClient: LLMCompleting {
             throw LLMError.badURL(baseURL)
         }
 
-        var messages: [[String: String]] = []
+        var messages: [[String: Any]] = []
         if !system.isEmpty {
             messages.append(["role": "system", "content": system])
         }
-        messages.append(["role": "user", "content": user])
+        if let imageData {
+            let dataURL = "data:\(imageMime);base64,\(imageData.base64EncodedString())"
+            let content: [[String: Any]] = [
+                ["type": "text", "text": user],
+                ["type": "image_url", "image_url": ["url": dataURL]],
+            ]
+            messages.append(["role": "user", "content": content])
+        } else {
+            messages.append(["role": "user", "content": user])
+        }
 
         var body: [String: Any] = [
             "model": model,

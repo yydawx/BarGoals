@@ -14,6 +14,7 @@ enum LayoutMetrics {
     static let stageRowHeight: CGFloat = 26
     static let stageItemRowHeight: CGFloat = 24
     static let stageItemNoteHeight: CGFloat = 26
+    static let stageItemEditHeight: CGFloat = 78
     static let stageSpacing: CGFloat = 6
     static let historyRowHeight: CGFloat = 28
     static let historyEditHeight: CGFloat = 106
@@ -173,8 +174,13 @@ struct GoalCard: View {
 struct RoadmapStageRow: View {
     let stage: RoadmapStage
     let expanded: Bool
+    let editingNoteItemID: UUID?
+    @Binding var editingNoteText: String
     let onToggleExpand: () -> Void
     let onSetItemDone: (UUID, Bool) -> Void
+    let onBeginEditNote: (RoadmapItem) -> Void
+    let onCommitNoteEdit: (RoadmapItem) -> Void
+    let onCancelNoteEdit: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -232,11 +238,27 @@ struct RoadmapStageRow: View {
                                     .truncationMode(.tail)
                                     .textSelection(.enabled)
                                 Spacer(minLength: 4)
+                                Button {
+                                    onBeginEditNote(item)
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: LayoutMetrics.stageItemRowHeight)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("编辑验收标准/备注")
                             }
                             .padding(.leading, 6)
-                            .padding(.trailing, 6)
+                            .padding(.trailing, 2)
                             .frame(height: LayoutMetrics.stageItemRowHeight)
-                            if let note = item.note, !note.isEmpty {
+                            .contextMenu {
+                                Button("编辑备注") { onBeginEditNote(item) }
+                            }
+                            if editingNoteItemID == item.id {
+                                noteEditor(item)
+                            } else if let note = item.note, !note.isEmpty {
                                 Text(note)
                                     .font(.system(size: 10))
                                     .foregroundStyle(.secondary)
@@ -253,5 +275,44 @@ struct RoadmapStageRow: View {
                 }
             }
         }
+    }
+
+    private func noteEditor(_ item: RoadmapItem) -> some View {
+        VStack(spacing: 6) {
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $editingNoteText)
+                    .font(.system(size: 11))
+                    .scrollContentBackground(.hidden)
+                if editingNoteText.isEmpty {
+                    Text("验收标准 / 备注…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 5)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(height: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color.secondary.opacity(0.25))
+            )
+            HStack(spacing: 6) {
+                Spacer()
+                Button("取消") { onCancelNoteEdit() }
+                    .controlSize(.small)
+                Button("保存") { onCommitNoteEdit(item) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+            .frame(height: 22)
+        }
+        .padding(.leading, 28)
+        .padding(.trailing, 8)
+        .padding(.bottom, 6)
     }
 }

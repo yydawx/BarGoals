@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 enum AppTab: String, CaseIterable, Identifiable {
     case todos
@@ -41,6 +42,8 @@ public struct ContentView: View {
     @FocusState private var todoFieldFocused: Bool
     @Environment(\.openWindow) private var openWindow
     @State private var expandedStages: Set<UUID> = []
+    @State private var editingNoteItemID: UUID?
+    @State private var editingNoteText = ""
     @State private var editingSessionID: UUID?
     @State private var editingStartDate = Date()
     @State private var editingEndDate = Date()
@@ -51,6 +54,9 @@ public struct ContentView: View {
     @State private var planFreeHours = "2"
     @State private var planPrompt = ""
     @State private var assistantInput = ""
+    @State private var assistantImageData: Data?
+    @State private var assistantImageName: String?
+    @State private var assistantImageMime = "image/png"
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
 
     private var selectedTab: AppTab {
@@ -126,6 +132,7 @@ public struct ContentView: View {
                     if tab != selectedTab {
                         focusDetail = false
                         editingSessionID = nil
+                        editingNoteItemID = nil
                         todoSubpage = .none
                     }
                     storedTab = tab.rawValue
@@ -1149,6 +1156,8 @@ public struct ContentView: View {
                         RoadmapStageRow(
                             stage: stage,
                             expanded: expandedStages.contains(stage.id),
+                            editingNoteItemID: editingNoteItemID,
+                            editingNoteText: $editingNoteText,
                             onToggleExpand: {
                                 if expandedStages.contains(stage.id) {
                                     expandedStages.remove(stage.id)
@@ -1158,6 +1167,17 @@ public struct ContentView: View {
                             },
                             onSetItemDone: { id, done in
                                 store.setRoadmapItemDone(id: id, done: done)
+                            },
+                            onBeginEditNote: { item in
+                                editingNoteText = item.note ?? ""
+                                editingNoteItemID = item.id
+                            },
+                            onCommitNoteEdit: { item in
+                                store.setRoadmapItemNote(id: item.id, note: editingNoteText)
+                                editingNoteItemID = nil
+                            },
+                            onCancelNoteEdit: {
+                                editingNoteItemID = nil
                             }
                         )
                     }
@@ -1314,32 +1334,98 @@ public struct ContentView: View {
                 }
             }
             Divider()
-            HStack(spacing: 8) {
-                TextField("给 AI 助手发消息…", text: $assistantInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5))
-                    .onSubmit(sendAssistant)
+            VStack(spacing: 6) {
+                if let data = assistantImageData, let image = NSImage(data: data) {
+                    HStack(spacing: 6) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 44, height: 32)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Text(assistantImageName ?? "图片")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Button {
+                            assistantImageData = nil
+                            assistantImageName = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        pickImage { data, name, mime in
+                            assistantImageData = data
+                            assistantImageName = name
+                            assistantImageMime = mime
+                        }
+                    } label: {
+                        Image(systemName: "photo")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("添加图片")
                     .disabled(coordinator.isAssistantResponding)
-                Button("发送", action: sendAssistant)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(
-                        coordinator.isAssistantResponding
-                            || assistantInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    )
+                    TextField("给 AI 助手发消息…", text: $assistantInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5))
+                        .onSubmit(sendAssistant)
+                        .disabled(coordinator.isAssistantResponding)
+                    Button("发送", action: sendAssistant)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(
+                            coordinator.isAssistantResponding
+                                || (assistantInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    && assistantImageData == nil)
+                        )
+                }
+                .padding(.horizontal, 12)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
+            .padding(.vertical, 8)
         }
         .frame(height: LayoutMetrics.assistantPageHeight)
     }
 
     private func sendAssistant() {
         let text = assistantInput
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || assistantImageData != nil else { return }
         Task {
-            let ok = await coordinator.sendAssistantMessage(text)
-            if ok { assistantInput = "" }
+            let ok = await coordinator.sendAssistantMessage(text, imageData: assistantImageData, imageMime: assistantImageMime)
+            if ok {
+                assistantInput = ""
+                assistantImageData = nil
+                assistantImageName = nil
+            }
+        }
+    }
+
+    private func pickImage(_ onPicked: @escaping (Data, String, String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
+            onPicked(data, url.lastPathComponent, Self.imageMimeType(for: url))
+        }
+    }
+
+    private static func imageMimeType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "jpg", "jpeg": return "image/jpeg"
+        case "gif": return "image/gif"
+        case "webp": return "image/webp"
+        default: return "image/png"
         }
     }
 
@@ -1349,16 +1435,28 @@ public struct ContentView: View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
             HStack {
                 if isUser { Spacer(minLength: 36) }
-                Text(message.content)
-                    .font(.system(size: 12.5))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(isUser ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+                    if let file = message.imageFile,
+                       let image = NSImage(contentsOf: AppPaths.imagesDir.appendingPathComponent(file)) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 180, maxHeight: 140)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    if !message.content.isEmpty {
+                        Text(message.content)
+                            .font(.system(size: 12.5))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isUser ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                )
                 if !isUser { Spacer(minLength: 36) }
             }
             if !isUser, let actions = message.actions {
@@ -1602,8 +1700,14 @@ public struct ContentView: View {
                     if index > 0 { height += LayoutMetrics.stageSpacing }
                     height += LayoutMetrics.stageRowHeight
                     if expandedStages.contains(stage.id) {
-                        height += CGFloat(stage.items.count) * LayoutMetrics.stageItemRowHeight
-                        height += CGFloat(stage.items.filter { !($0.note ?? "").isEmpty }.count) * LayoutMetrics.stageItemNoteHeight
+                        for item in stage.items {
+                            height += LayoutMetrics.stageItemRowHeight
+                            if item.id == editingNoteItemID {
+                                height += LayoutMetrics.stageItemEditHeight
+                            } else if !(item.note ?? "").isEmpty {
+                                height += LayoutMetrics.stageItemNoteHeight
+                            }
+                        }
                     }
                 }
             } else {

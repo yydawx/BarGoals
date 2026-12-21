@@ -140,11 +140,29 @@ public final class InspectionCoordinator: ObservableObject {
 
     // MARK: - Report chat
 
+    private func saveImageFile(_ data: Data, mime: String) -> String? {
+        let ext: String
+        switch mime.lowercased() {
+        case "image/jpeg", "image/jpg": ext = "jpg"
+        case "image/gif": ext = "gif"
+        case "image/webp": ext = "webp"
+        default: ext = "png"
+        }
+        let name = "\(UUID().uuidString).\(ext)"
+        do {
+            try FileManager.default.createDirectory(at: AppPaths.imagesDir, withIntermediateDirectories: true)
+            try data.write(to: AppPaths.imagesDir.appendingPathComponent(name), options: .atomic)
+            return name
+        } catch {
+            return nil
+        }
+    }
+
     @discardableResult
-    public func sendChatMessage(_ text: String) async -> Bool {
+    public func sendChatMessage(_ text: String, imageData: Data? = nil, imageMime: String = "image/png") async -> Bool {
         guard !isChatting else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty || imageData != nil else { return false }
         guard let report = latestReport else {
             chatError = "还没有巡检报告，先巡检一次再对话"
             return false
@@ -159,7 +177,10 @@ public final class InspectionCoordinator: ObservableObject {
         defer { isChatting = false }
 
         var withUser = report
-        withUser.chatHistory = (report.chatHistory ?? []) + [ChatMessage(role: "user", content: trimmed)]
+        let chatImageFile = imageData.flatMap { saveImageFile($0, mime: imageMime) }
+        withUser.chatHistory = (report.chatHistory ?? []) + [
+            ChatMessage(role: "user", content: trimmed, imageFile: chatImageFile),
+        ]
         latestReport = withUser
         try? reportStore.save(withUser)
         do {
@@ -172,6 +193,8 @@ public final class InspectionCoordinator: ObservableObject {
             let reply = try await DeepSeekClient(config: config).complete(
                 system: ChatPromptBuilder.system,
                 user: userPrompt,
+                imageData: imageData,
+                imageMime: imageMime,
                 jsonMode: false
             )
             var after = latestReport ?? withUser
@@ -394,10 +417,10 @@ public final class InspectionCoordinator: ObservableObject {
     }
 
     @discardableResult
-    public func sendAssistantMessage(_ text: String) async -> Bool {
+    public func sendAssistantMessage(_ text: String, imageData: Data? = nil, imageMime: String = "image/png") async -> Bool {
         guard !isAssistantResponding else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty || imageData != nil else { return false }
         reloadConfigFromDiskIfChanged()
         guard !config.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             assistantError = "请先在设置里填写 DeepSeek API Key"
@@ -408,7 +431,8 @@ public final class InspectionCoordinator: ObservableObject {
         defer { isAssistantResponding = false }
 
         let before = assistantMessages
-        assistantMessages.append(AssistantMessage(role: "user", content: trimmed))
+        let assistantImageFile = imageData.flatMap { saveImageFile($0, mime: imageMime) }
+        assistantMessages.append(AssistantMessage(role: "user", content: trimmed, imageFile: assistantImageFile))
         saveAssistantMessages()
         do {
             let prompt = AssistantPromptBuilder.user(
@@ -420,6 +444,8 @@ public final class InspectionCoordinator: ObservableObject {
             let raw = try await DeepSeekClient(config: config).complete(
                 system: AssistantPromptBuilder.system,
                 user: prompt,
+                imageData: imageData,
+                imageMime: imageMime,
                 jsonMode: true
             )
             let parsed = try AssistantParser.parse(raw)
