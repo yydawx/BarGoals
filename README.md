@@ -7,7 +7,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue?style=flat-square)
 ![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.5.1-green?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.6.0-green?style=flat-square)
 ![Zero deps](https://img.shields.io/badge/dependencies-none-lightgrey?style=flat-square)
 
 [简体中文](#中文) · [English](#english)
@@ -46,7 +46,7 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
 - **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
 - 报告窗口里可**继续对话**：针对巡检结果追问或解释自己的情况；上下文包含报告、目标、路线图与对话记录，对话随报告保存；输入框旁可附一张图片
-- **AI助手**（独立 tab）：对话式了解并修改所有目标与路线图——改进度 / 截止日期、增删目标、勾选条目、改验收标准备注、增删条目；每次改动以建议卡片列出，点「应用」才生效、可忽略；支持附图片；对话存 `assistant.json`
+- **AI助手**（独立 tab）：对话式了解并修改所有目标与路线图——改进度 / 截止日期、增删目标、勾选条目、改验收标准备注、增删条目；每次改动以建议卡片列出，点「应用」才生效、可忽略；支持附图片；自动维护《用户档案》（与目标相关的长期个人信息，如背景、时间约束、习惯、常用工具），页头「档案」可查看/手动编辑；对话存 `assistant.json`，档案存 `profile.md`
 - 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
 
 ### AI 巡检是怎么工作的
@@ -130,6 +130,8 @@ make install   # 可选：拷到 /Applications（之后可在 系统设置 → �
 | `state.json` | 巡检检查点（`lastCheckedSHA`）与最近巡检时间 |
 | `reports/<uuid>.json` | 历史巡检报告（保留最近 20 份） |
 | `prompt.md` | 可选：覆盖巡检 system prompt |
+| `profile.md` | AI 助手维护的用户档案（与目标相关的长期个人信息） |
+| `images/` | 对话中附带的图片 |
 
 ### 调试 CLI（`bargoals-harness`）
 
@@ -181,7 +183,7 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 - **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"
 - **AI suggestions never auto-apply**: each goal-progress / roadmap-item suggestion must be explicitly applied or ignored in the report window
 - **Chat with the report**: continue the conversation inside the report window to explain context or ask follow-ups (an image can be attached); replies use the report, goals, roadmap and chat history, and the thread is saved with the report
-- **AI assistant** (own tab): chat to understand and modify all goals and the roadmap — progress, deadlines, add/delete goals, check items, edit notes, add/delete items; images can be attached; each change is proposed as a card and applied only when you confirm; the thread is saved in `assistant.json`
+- **AI assistant** (own tab): chat to understand and modify all goals and the roadmap — progress, deadlines, add/delete goals, check items, edit notes, add/delete items; images can be attached; it also maintains a user profile (goal-related long-term context such as background, schedule, habits, tools) that you can view or edit via the profile button; the thread is saved in `assistant.json` and the profile in `profile.md`
 - Menu bar label shows remaining todo count; footer gear opens Settings, `⋯` reveals the data file or quits
 
 ### How AI inspection works
@@ -234,6 +236,8 @@ First run: gear icon in the popover footer → enter your DeepSeek API key (defa
 | `state.json` | inspection checkpoint (`lastCheckedSHA`) & last run time |
 | `reports/<uuid>.json` | inspection reports (latest 20 kept) |
 | `prompt.md` | optional system-prompt override for inspection |
+| `profile.md` | user profile maintained by the AI assistant |
+| `images/` | images attached in chats |
 
 ### Debug CLI (`bargoals-harness`)
 

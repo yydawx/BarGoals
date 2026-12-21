@@ -56,6 +56,7 @@ struct AssistantTests {
             goals: [goal],
             roadmap: roadmap,
             todos: [Todo(title: "写周报")],
+            profile: "中北大学软件工程 2024 级，晚上学习",
             history: history
         )
         #expect(prompt.contains("完成 K230 PR | 无 | 50%"))
@@ -64,6 +65,22 @@ struct AssistantTests {
         #expect(prompt.contains("写周报"))
         #expect(prompt.contains("把进度改成 70%"))
         #expect(prompt.contains("set_item_note"))
+        #expect(prompt.contains("中北大学软件工程 2024 级"))
+    }
+
+    @Test func parserParsesProfileField() throws {
+        let reply = """
+        {"reply":"记住了。","actions":[],"profile":"# 用户档案：中北大学软件工程 2024 级；晚上通常有 2 小时空闲"}
+        """
+        let parsed = try AssistantParser.parse(reply)
+        #expect(parsed.reply == "记住了。")
+        #expect(parsed.profile?.contains("中北大学") == true)
+        #expect(parsed.actions.isEmpty)
+    }
+
+    @Test func parserAllowsReplyWithoutProfile() throws {
+        let parsed = try AssistantParser.parse("{\"reply\":\"你好\",\"actions\":[]}")
+        #expect(parsed.profile == nil)
     }
 
     @MainActor

@@ -29,6 +29,7 @@ public final class InspectionCoordinator: ObservableObject {
     @Published public private(set) var assistantMessages: [AssistantMessage] = []
     @Published public private(set) var isAssistantResponding = false
     @Published public private(set) var assistantError: String?
+    @Published public private(set) var userProfile: String = ""
 
     private var timer: Timer?
 
@@ -44,6 +45,7 @@ public final class InspectionCoordinator: ObservableObject {
         self.state = state
         self.latestReport = reportStore.latest()
         self.assistantMessages = Self.loadAssistantMessages()
+        self.userProfile = (try? String(contentsOf: AppPaths.profileFile, encoding: .utf8)) ?? ""
     }
 
     // MARK: - Scheduling
@@ -439,6 +441,7 @@ public final class InspectionCoordinator: ObservableObject {
                 goals: store.sortedGoals(),
                 roadmap: store.roadmap,
                 todos: store.todoGroups().active,
+                profile: userProfile,
                 history: assistantMessages
             )
             let raw = try await DeepSeekClient(config: config).complete(
@@ -449,10 +452,19 @@ public final class InspectionCoordinator: ObservableObject {
                 jsonMode: true
             )
             let parsed = try AssistantParser.parse(raw)
+            var profileUpdated = false
+            if let newProfile = parsed.profile?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !newProfile.isEmpty,
+               newProfile != userProfile.trimmingCharacters(in: .whitespacesAndNewlines) {
+                userProfile = newProfile
+                saveUserProfileFile(newProfile)
+                profileUpdated = true
+            }
             assistantMessages.append(AssistantMessage(
                 role: "assistant",
                 content: parsed.reply,
-                actions: parsed.actions.isEmpty ? nil : parsed.actions
+                actions: parsed.actions.isEmpty ? nil : parsed.actions,
+                profileUpdated: profileUpdated ? true : nil
             ))
             saveAssistantMessages()
             return true
@@ -490,6 +502,24 @@ public final class InspectionCoordinator: ObservableObject {
         assistantMessages = []
         assistantError = nil
         saveAssistantMessages()
+    }
+
+    private func saveUserProfileFile(_ text: String) {
+        do {
+            try FileManager.default.createDirectory(
+                at: AppPaths.profileFile.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try text.write(to: AppPaths.profileFile, atomically: true, encoding: .utf8)
+        } catch {
+            NSLog("BarGoals: 保存用户档案失败：\(error)")
+        }
+    }
+
+    public func saveUserProfile(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        userProfile = trimmed
+        saveUserProfileFile(trimmed)
     }
 
     private func findGoalID(_ title: String?) -> UUID? {

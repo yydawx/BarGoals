@@ -210,10 +210,12 @@ struct HarnessMain {
         }
         let store = Store()
         let history = [AssistantMessage(role: "user", content: text)]
+        let profile = (try? String(contentsOf: AppPaths.profileFile, encoding: .utf8)) ?? ""
         let prompt = AssistantPromptBuilder.user(
             goals: store.sortedGoals(),
             roadmap: store.roadmap,
             todos: store.todoGroups().active,
+            profile: profile,
             history: history
         )
         do {
@@ -226,6 +228,7 @@ struct HarnessMain {
             )
             let parsed = try AssistantParser.parse(raw)
             print("回复：\(parsed.reply)")
+            if let p = parsed.profile, !p.isEmpty { print("（模型给出了档案更新，\(p.count) 字）") }
             for action in parsed.actions {
                 print("  · action \(action.kind): goal=\(action.goal ?? "-") progress=\(action.progress.map { String($0) } ?? "-") deadline=\(action.deadline ?? "-") stage=\(action.stage ?? "-") item=\(action.item ?? "-") note=\(action.note ?? "-") done=\(action.done.map { String($0) } ?? "-") title=\(action.title ?? "-")")
             }

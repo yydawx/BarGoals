@@ -49,14 +49,24 @@ public struct AssistantMessage: Codable, Equatable, Identifiable {
     public var content: String
     public var imageFile: String?
     public var actions: [AssistantAction]?
+    public var profileUpdated: Bool?
     public var createdAt: Date
 
-    public init(id: UUID = UUID(), role: String, content: String, imageFile: String? = nil, actions: [AssistantAction]? = nil, createdAt: Date = Date()) {
+    public init(
+        id: UUID = UUID(),
+        role: String,
+        content: String,
+        imageFile: String? = nil,
+        actions: [AssistantAction]? = nil,
+        profileUpdated: Bool? = nil,
+        createdAt: Date = Date()
+    ) {
         self.id = id
         self.role = role
         self.content = content
         self.imageFile = imageFile
         self.actions = actions
+        self.profileUpdated = profileUpdated
         self.createdAt = createdAt
     }
 }
@@ -64,6 +74,7 @@ public struct AssistantMessage: Codable, Equatable, Identifiable {
 public struct ParsedAssistantReply: Equatable {
     public var reply: String
     public var actions: [AssistantAction]
+    public var profile: String?
 }
 
 public enum AssistantPromptBuilder {
@@ -72,9 +83,11 @@ public enum AssistantPromptBuilder {
     只输出一个 JSON 对象：{"reply":"给你的回复（简洁自然的中文）","actions":[...]}。
     actions 只在用户明确要修改时才给出（没有就输出空数组）；用户只想聊天或询问时不要给 action。
     所有 goal / stage / item 必须原样使用下面上下文中的标题；不确定或指代不明就先提问、不要猜测着改。
+
+    你还在维护一份《用户档案》：Markdown 文本，记录与用户目标/学习相关的长期个人信息（身份背景、时间安排与约束、习惯与偏好、常用设备/环境、近期重要事件等）。如果本轮对话透露了值得长期记住的新信息或对已有信息的更正，请在 JSON 中额外返回 "profile" 字段——更新后的完整档案（简洁，不超过 1500 字，只保留与目标/学习相关的稳定信息，不记临时琐事）；没有变化就省略该字段。
     """
 
-    public static func user(goals: [Goal], roadmap: Roadmap?, todos: [Todo], history: [AssistantMessage]) -> String {
+    public static func user(goals: [Goal], roadmap: Roadmap?, todos: [Todo], profile: String = "", history: [AssistantMessage]) -> String {
         var out = "## 当前目标（标题 | 截止日期 | 进度）\n"
         if goals.isEmpty {
             out += "（无）\n"
@@ -111,6 +124,11 @@ public enum AssistantPromptBuilder {
             out += "\n"
         }
 
+        out += "## 用户档案（由你维护，与用户目标相关的长期信息）\n"
+        let trimmedProfile = profile.trimmingCharacters(in: .whitespacesAndNewlines)
+        out += trimmedProfile.isEmpty ? "（空）\n" : trimmedProfile + "\n"
+        out += "\n"
+
         out += "## 对话记录\n"
         for message in history {
             if message.role == "user" {
@@ -126,6 +144,7 @@ public enum AssistantPromptBuilder {
         }
         out += """
         请针对最后一条用户消息回复。
+        输出格式：{"reply":"...","actions":[...],"profile":"可选：更新后的完整用户档案 Markdown（仅在需要更新时给出）"}
         actions 支持的 type 与字段：
         - set_goal_progress: {"type":"set_goal_progress","goal":"...","progress":0.7}（progress 为 0-1 小数）
         - set_goal_deadline: {"type":"set_goal_deadline","goal":"...","deadline":"YYYY-MM-DD" 或 null（清空）}
@@ -265,9 +284,11 @@ public enum AssistantParser {
         if reply.isEmpty && actions.isEmpty {
             throw InspectorError.invalidJSON(String(cleaned.prefix(200)))
         }
+        let profile = clean(root["profile"]) ?? clean(root["user_profile"]) ?? clean(root["profile_update"])
         return ParsedAssistantReply(
             reply: reply.isEmpty ? "（已生成操作建议，请查看下方）" : reply,
-            actions: actions
+            actions: actions,
+            profile: profile
         )
     }
 }

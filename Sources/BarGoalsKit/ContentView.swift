@@ -57,6 +57,8 @@ public struct ContentView: View {
     @State private var assistantImageData: Data?
     @State private var assistantImageName: String?
     @State private var assistantImageMime = "image/png"
+    @State private var showProfileEditor = false
+    @State private var profileDraft = ""
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
 
     private var selectedTab: AppTab {
@@ -1293,6 +1295,44 @@ public struct ContentView: View {
 
     private var assistantPage: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text("AI 助手")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button {
+                    if showProfileEditor {
+                        showProfileEditor = false
+                    } else {
+                        profileDraft = coordinator.userProfile
+                        showProfileEditor = true
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "person.text.rectangle")
+                            .font(.system(size: 10))
+                        Text(showProfileEditor ? "返回对话" : "档案")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("查看/编辑 AI 维护的用户档案")
+            }
+            .frame(height: 30)
+            .padding(.horizontal, 12)
+            Divider()
+            if showProfileEditor {
+                profileEditorView
+            } else {
+                chatBody
+            }
+        }
+        .frame(height: LayoutMetrics.assistantPageHeight)
+    }
+
+    private var chatBody: some View {
+        VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -1394,7 +1434,49 @@ public struct ContentView: View {
             }
             .padding(.vertical, 8)
         }
-        .frame(height: LayoutMetrics.assistantPageHeight)
+    }
+
+    private var profileEditorView: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $profileDraft)
+                        .font(.system(size: 12))
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                    if profileDraft.isEmpty {
+                        Text("AI 助手会在对话中自动记录与目标相关的个人信息；也可以在这里手动编辑。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 13)
+                            .padding(.leading, 12)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            Divider()
+            HStack(spacing: 8) {
+                Text("保存在 profile.md，每轮对话都会带给 AI 助手")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("取消") {
+                    showProfileEditor = false
+                }
+                .controlSize(.small)
+                Button("保存") {
+                    coordinator.saveUserProfile(profileDraft)
+                    showProfileEditor = false
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+        }
     }
 
     private func sendAssistant() {
@@ -1458,6 +1540,15 @@ public struct ContentView: View {
                         .fill(isUser ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
                 )
                 if !isUser { Spacer(minLength: 36) }
+            }
+            if !isUser, message.profileUpdated == true {
+                HStack(spacing: 3) {
+                    Image(systemName: "person.text.rectangle")
+                        .font(.system(size: 9))
+                    Text("已更新用户档案")
+                        .font(.system(size: 10))
+                }
+                .foregroundStyle(.secondary)
             }
             if !isUser, let actions = message.actions {
                 ForEach(actions) { action in
