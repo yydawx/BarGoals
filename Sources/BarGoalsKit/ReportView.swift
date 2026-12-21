@@ -180,7 +180,15 @@ public struct ReportView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(history) { message in
-                chatBubble(message)
+                VStack(alignment: .leading, spacing: 6) {
+                    chatBubble(message)
+                    if message.role != "user", let actions = message.actions, !actions.isEmpty {
+                        ForEach(actions) { action in
+                            chatActionRow(action, message: message)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if coordinator.isChatting {
                 HStack(spacing: 6) {
@@ -227,6 +235,41 @@ public struct ReportView: View {
             )
             if !isUser { Spacer(minLength: 40) }
         }
+    }
+
+    private func chatActionRow(_ action: AssistantAction, message: ChatMessage) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(action.summaryText)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if action.applied == true {
+                Text("已应用")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.green)
+            } else if action.ignored == true {
+                Text("已忽略")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else {
+                Button("忽略") {
+                    coordinator.ignoreChatAction(messageID: message.id, actionID: action.id)
+                }
+                .controlSize(.small)
+                Button("应用") {
+                    coordinator.applyChatAction(messageID: message.id, actionID: action.id)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
     }
 
     private var chatInputBar: some View {

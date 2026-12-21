@@ -1578,7 +1578,7 @@ public struct ContentView: View {
 
     private func assistantActionRow(_ action: AssistantAction, message: AssistantMessage) -> some View {
         HStack(alignment: .center, spacing: 6) {
-            Text(assistantActionSummary(action))
+            Text(action.summaryText)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1609,32 +1609,6 @@ public struct ContentView: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
         )
-    }
-
-    private func assistantActionSummary(_ action: AssistantAction) -> String {
-        switch action.kind {
-        case "set_goal_progress":
-            let pct = Int(((action.progress ?? 0) * 100).rounded())
-            return "目标「\(action.goal ?? "?")」进度 → \(pct)%"
-        case "set_goal_deadline":
-            return "目标「\(action.goal ?? "?")」截止 → \(action.deadline ?? "无")"
-        case "add_goal":
-            let deadline = action.deadline.map { "，截止 \($0)" } ?? ""
-            return "新增目标「\(action.title ?? action.goal ?? "?")」\(deadline)"
-        case "delete_goal":
-            return "删除目标「\(action.goal ?? "?")」"
-        case "set_item_done":
-            return "\(action.done == true ? "勾选" : "取消勾选")「\(action.stage ?? "?") › \(action.item ?? "?")」"
-        case "set_item_note":
-            let note = action.note ?? ""
-            return "更新「\(action.stage ?? "?") › \(action.item ?? "?")」备注：\(note.prefix(40))\(note.count > 40 ? "…" : "")"
-        case "add_item":
-            return "在「\(action.stage ?? "?")」新增条目「\(action.item ?? "?")」"
-        case "delete_item":
-            return "删除条目「\(action.stage ?? "?") › \(action.item ?? "?")」"
-        default:
-            return action.kind
-        }
     }
 
     // MARK: - Footer

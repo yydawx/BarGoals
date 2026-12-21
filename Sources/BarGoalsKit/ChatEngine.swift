@@ -2,7 +2,9 @@ import Foundation
 
 public enum ChatPromptBuilder {
     public static let system = """
-    你是学习与进展分析助手。用户刚拿到一份 AI 巡检报告，现在要基于报告继续对话（补充解释自己的情况、提问或商量调整）。请结合报告与上下文，用简洁自然的中文回复；不要输出 JSON，不要重复整份报告。引用路线图条目或目标时，请写明所属阶段或条目标题，方便用户在 App 内对照查看。
+    你是学习与进展分析助手。用户刚拿到一份 AI 巡检报告，现在要基于报告继续对话（补充解释自己的情况、提问，或要求修改目标/路线图）。
+    请结合报告与上下文，用简洁自然的中文回复；不要重复整份报告。只输出一个 JSON 对象：{"reply":"给你的回复","actions":[...]}。
+    actions 只在用户明确要修改时才给出（没有就输出空数组）；所有 goal / stage / item 必须原样使用上下文中的标题；引用条目时写明所属阶段或条目标题，方便用户在 App 内对照查看；不确定就先提问、不要猜测着改。
     """
 
     public static func user(
@@ -63,10 +65,19 @@ public enum ChatPromptBuilder {
 
         out += "## 对话记录\n"
         for message in history {
-            let who = message.role == "user" ? "用户" : "助手"
-            out += "\(who)：\(message.content)\(message.imageFile != nil ? "（附了一张图片）" : "")\n\n"
+            if message.role == "user" {
+                out += "用户：\(message.content)\(message.imageFile != nil ? "（附了一张图片）" : "")\n\n"
+            } else {
+                out += "助手：\(message.content)\n"
+                if let actions = message.actions, !actions.isEmpty {
+                    let labels = actions.map { "\($0.summaryText)\($0.applied == true ? "(已应用)" : "")" }
+                    out += "（本轮建议：\(labels.joined(separator: "；"))）\n"
+                }
+                out += "\n"
+            }
         }
-        out += "请针对最后一条用户消息作答。"
+        out += "请针对最后一条用户消息作答；如需修改目标或路线图，把操作放进 actions，否则 actions 为空数组。\n"
+        out += AssistantPromptBuilder.actionInstructions
         return out
     }
 }

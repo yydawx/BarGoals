@@ -312,6 +312,8 @@ struct InspectionTests {
         #expect(prompt.contains("这周我在忙比赛"))
         #expect(prompt.contains("接下来怎么补？"))
         #expect(prompt.contains("补测试"))
+        #expect(prompt.contains("set_item_note"))
+        #expect(prompt.contains("actions"))
     }
 
     @Test func reportChatHistoryPersists() throws {

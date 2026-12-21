@@ -165,17 +165,21 @@ struct HarnessMain {
             history: withUser.chatHistory ?? []
         )
         do {
-            let reply = try await DeepSeekClient(config: config).complete(
+            let raw = try await DeepSeekClient(config: config).complete(
                 system: ChatPromptBuilder.system,
                 user: prompt,
-                jsonMode: false
+                jsonMode: true
             )
+            let parsed = try AssistantParser.parse(raw)
             var after = withUser
             after.chatHistory = (after.chatHistory ?? []) + [
-                ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)),
+                ChatMessage(role: "assistant", content: parsed.reply, actions: parsed.actions.isEmpty ? nil : parsed.actions),
             ]
             try? ReportStore().save(after)
-            print(reply.trimmingCharacters(in: .whitespacesAndNewlines))
+            print(parsed.reply)
+            for action in parsed.actions {
+                print("  · action \(action.kind): \(action.summaryText)")
+            }
         } catch {
             print("失败：\(error.localizedDescription)")
             exit(1)

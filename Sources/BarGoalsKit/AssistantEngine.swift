@@ -43,6 +43,34 @@ public struct AssistantAction: Codable, Equatable, Identifiable {
     }
 }
 
+public extension AssistantAction {
+    var summaryText: String {
+        switch kind {
+        case "set_goal_progress":
+            let pct = Int(((progress ?? 0) * 100).rounded())
+            return "目标「\(goal ?? "?")」进度 → \(pct)%"
+        case "set_goal_deadline":
+            return "目标「\(goal ?? "?")」截止 → \(deadline ?? "无")"
+        case "add_goal":
+            let dl = deadline.map { "，截止 \($0)" } ?? ""
+            return "新增目标「\(title ?? goal ?? "?")」\(dl)"
+        case "delete_goal":
+            return "删除目标「\(goal ?? "?")」"
+        case "set_item_done":
+            return "\(done == true ? "勾选" : "取消勾选")「\(stage ?? "?") › \(item ?? "?")」"
+        case "set_item_note":
+            let text = note ?? ""
+            return "更新「\(stage ?? "?") › \(item ?? "?")」备注：\(text.prefix(40))\(text.count > 40 ? "…" : "")"
+        case "add_item":
+            return "在「\(stage ?? "?")」新增条目「\(item ?? "?")」"
+        case "delete_item":
+            return "删除条目「\(stage ?? "?") › \(item ?? "?")」"
+        default:
+            return kind
+        }
+    }
+}
+
 public struct AssistantMessage: Codable, Equatable, Identifiable {
     public var id: UUID
     public var role: String
@@ -142,22 +170,24 @@ public enum AssistantPromptBuilder {
                 out += "\n"
             }
         }
-        out += """
-        请针对最后一条用户消息回复。
-        输出格式：{"reply":"...","actions":[...],"profile":"可选：更新后的完整用户档案 Markdown（仅在需要更新时给出）"}
-        actions 支持的 type 与字段：
-        - set_goal_progress: {"type":"set_goal_progress","goal":"...","progress":0.7}（progress 为 0-1 小数）
-        - set_goal_deadline: {"type":"set_goal_deadline","goal":"...","deadline":"YYYY-MM-DD" 或 null（清空）}
-        - add_goal: {"type":"add_goal","title":"...","deadline":null}
-        - delete_goal: {"type":"delete_goal","goal":"..."}
-        - set_item_done: {"type":"set_item_done","stage":"...","item":"...","done":true}
-        - set_item_note: {"type":"set_item_note","stage":"...","item":"...","note":"完整的备注/验收标准文本"}
-        - add_item: {"type":"add_item","stage":"...","item":"...","note":"可选"}
-        - delete_item: {"type":"delete_item","stage":"...","item":"..."}
-        输出格式示例：{"reply":"好的，我把进度改成 70% 了。","actions":[{"type":"set_goal_progress","goal":"完成 K230 板卡 PR","progress":0.7}]}
-        """
+        out += "请针对最后一条用户消息回复。\n"
+        out += "输出格式：{\"reply\":\"...\",\"actions\":[...],\"profile\":\"可选：更新后的完整用户档案 Markdown（仅在需要更新时给出）\"}\n"
+        out += actionInstructions
         return out
     }
+
+    public static let actionInstructions = """
+    actions 支持的 type 与字段：
+    - set_goal_progress: {"type":"set_goal_progress","goal":"...","progress":0.7}（progress 为 0-1 小数）
+    - set_goal_deadline: {"type":"set_goal_deadline","goal":"...","deadline":"YYYY-MM-DD" 或 null（清空）}
+    - add_goal: {"type":"add_goal","title":"...","deadline":null}
+    - delete_goal: {"type":"delete_goal","goal":"..."}
+    - set_item_done: {"type":"set_item_done","stage":"...","item":"...","done":true}
+    - set_item_note: {"type":"set_item_note","stage":"...","item":"...","note":"完整的备注/验收标准文本"}
+    - add_item: {"type":"add_item","stage":"...","item":"...","note":"可选"}
+    - delete_item: {"type":"delete_item","stage":"...","item":"..."}
+    输出格式示例：{"reply":"好的，我把进度改成 70% 了。","actions":[{"type":"set_goal_progress","goal":"完成 K230 板卡 PR","progress":0.7}]}
+    """
 }
 
 public enum AssistantParser {

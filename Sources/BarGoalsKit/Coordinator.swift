@@ -133,6 +133,32 @@ public final class InspectionCoordinator: ObservableObject {
         updateReport(id: reportID) { $0.markIgnored(suggestionID) }
     }
 
+    public func applyChatAction(messageID: UUID, actionID: UUID) {
+        guard var report = latestReport,
+              let mi = report.chatHistory?.firstIndex(where: { $0.id == messageID }),
+              let ai = report.chatHistory?[mi].actions?.firstIndex(where: { $0.id == actionID }) else { return }
+        let action = report.chatHistory![mi].actions![ai]
+        guard action.applied != true, action.ignored != true else { return }
+        if applyToStore(action) {
+            report.chatHistory?[mi].actions?[ai].applied = true
+            chatError = nil
+            latestReport = report
+            try? reportStore.save(report)
+        } else {
+            chatError = "无法应用：没找到对应的目标/路线图条目，可能标题已变化"
+        }
+    }
+
+    public func ignoreChatAction(messageID: UUID, actionID: UUID) {
+        guard var report = latestReport,
+              let mi = report.chatHistory?.firstIndex(where: { $0.id == messageID }),
+              let ai = report.chatHistory?[mi].actions?.firstIndex(where: { $0.id == actionID }) else { return }
+        guard report.chatHistory![mi].actions![ai].applied != true else { return }
+        report.chatHistory?[mi].actions?[ai].ignored = true
+        latestReport = report
+        try? reportStore.save(report)
+    }
+
     private func updateReport(id: UUID, _ mutate: (inout InspectionReport) -> Void) {
         guard var report = latestReport, report.id == id else { return }
         mutate(&report)
@@ -192,17 +218,22 @@ public final class InspectionCoordinator: ObservableObject {
                 roadmap: store.roadmap,
                 history: withUser.chatHistory ?? []
             )
-            let reply = try await DeepSeekClient(config: config).complete(
+            let raw = try await DeepSeekClient(config: config).complete(
                 system: ChatPromptBuilder.system,
                 user: userPrompt,
                 imageData: imageData,
                 imageMime: imageMime,
-                jsonMode: false
+                jsonMode: true
             )
+            let parsed = try AssistantParser.parse(raw)
             var after = latestReport ?? withUser
             guard after.id == withUser.id else { return false }
             after.chatHistory = (after.chatHistory ?? []) + [
-                ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)),
+                ChatMessage(
+                    role: "assistant",
+                    content: parsed.reply,
+                    actions: parsed.actions.isEmpty ? nil : parsed.actions
+                ),
             ]
             latestReport = after
             try? reportStore.save(after)
