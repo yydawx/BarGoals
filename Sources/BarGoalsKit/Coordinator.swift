@@ -97,9 +97,12 @@ public final class InspectionCoordinator: ObservableObject {
         defer { isInspecting = false }
         do {
             let engine = InspectorEngine(config: config)
+            let profile = (try? String(contentsOf: AppPaths.profileFile, encoding: .utf8)) ?? userProfile
             let outcome = try await engine.inspect(
                 goals: store.sortedGoals(),
                 roadmap: store.roadmap,
+                todos: store.todos,
+                profile: profile,
                 state: state,
                 llm: nil
             )

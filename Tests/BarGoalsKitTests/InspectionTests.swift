@@ -273,6 +273,57 @@ struct InspectionTests {
         #expect(prompt.contains("goal_updates"))
     }
 
+    @Test func inspectionPromptIncludesProfileRoadmapProgressAndAllTodos() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let roadmap = Roadmap(title: "学习路线", stages: [
+            RoadmapStage(title: "阶段一", items: [
+                RoadmapItem(title: "环境搭建", isDone: true),
+                RoadmapItem(title: "算子练习", isDone: false),
+            ]),
+        ])
+        let todos = [
+            Todo(
+                title: "完成先导作业",
+                isDone: true,
+                createdAt: now.addingTimeInterval(-3 * 86400),
+                completedAt: now.addingTimeInterval(-86400)
+            ),
+            Todo(title: "复习缓存知识", isDone: false, createdAt: now.addingTimeInterval(-2 * 86400)),
+            Todo(
+                title: "整理笔记",
+                isDone: true,
+                createdAt: now.addingTimeInterval(-10 * 86400),
+                completedAt: now.addingTimeInterval(-8 * 86400)
+            ),
+        ]
+        let prompt = PromptBuilder.inspectionUser(
+            now: now,
+            goals: [Goal(title: "完成训练营", progress: 0.2)],
+            roadmap: roadmap,
+            todos: todos,
+            profile: "本科生，晚上有课，每天可投入 2 小时",
+            metrics: InspectionMetrics(),
+            commits: [],
+            files: [],
+            excerpts: [],
+            lookbackDays: 1
+        )
+        #expect(prompt.contains("## 用户档案"))
+        #expect(prompt.contains("本科生，晚上有课，每天可投入 2 小时"))
+        #expect(prompt.contains("阶段「阶段一」（已完成 1/2）"))
+        #expect(prompt.contains("[x] 环境搭建"))
+        #expect(prompt.contains("[ ] 算子练习"))
+        #expect(prompt.contains("共 3 项：已完成 2 项，未完成 1 项（最近 7 天完成 1 项）"))
+        #expect(prompt.contains("- [x] 完成先导作业（完成于 "))
+        #expect(prompt.contains("- [ ] 复习缓存知识（创建于 "))
+        #expect(prompt.contains("- [x] 整理笔记（完成于 "))
+        #expect(prompt.contains("综合评估每个现有目标的完成进度"))
+        // 已完成按完成时间倒序：最近的在前
+        let recent = try #require(prompt.range(of: "完成先导作业"))
+        let older = try #require(prompt.range(of: "整理笔记"))
+        #expect(recent.lowerBound < older.lowerBound)
+    }
+
     // MARK: - Legacy data compatibility
 
     @MainActor
@@ -343,6 +394,8 @@ struct InspectionTests {
             lookbackDays: 1
         )
         #expect(insp.contains(note))
+        #expect(insp.contains("## 用户档案"))
+        #expect(insp.contains("## 个人待办完成情况（全部）"))
         let chat = ChatPromptBuilder.user(
             report: InspectionReport(summary: "s", grade: "A", learningComment: "c"),
             goals: [],

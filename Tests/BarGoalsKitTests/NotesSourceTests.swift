@@ -196,9 +196,17 @@ struct InspectorEngineTests {
 
         // dry-run：不调 LLM、不移动 checkpoint
         let llm2 = MockLLM(reply: "{}")
+        let doneTodo = Todo(
+            title: "完成先导作业",
+            isDone: true,
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000),
+            completedAt: Date(timeIntervalSince1970: 1_800_000_500)
+        )
         let dry = try await InspectorEngine(config: config, promptOverrideURL: nil, source: FakeSource()).inspect(
             goals: [goal],
             roadmap: nil,
+            todos: [doneTodo],
+            profile: "研一学生，每天可投入两小时",
             state: RuntimeState(),
             now: Date(timeIntervalSince1970: 1_800_000_100),
             llm: llm2,
@@ -206,6 +214,8 @@ struct InspectorEngineTests {
         )
         #expect(dry.report == nil)
         #expect(dry.userPrompt.contains("完成 K230 PR"))
+        #expect(dry.userPrompt.contains("完成先导作业"))
+        #expect(dry.userPrompt.contains("研一学生，每天可投入两小时"))
         #expect(llm2.lastUser.isEmpty)
     }
 }

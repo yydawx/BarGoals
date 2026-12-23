@@ -54,7 +54,7 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - 每天固定时刻（默认 22:30，可改）自动巡检；启动时若已过点会补跑；断网 / 睡眠后同样补跑
 - **巡检资料位置可配置**：GitHub 仓库（链接或 `owner/name`，REST API）、CNB 等任意可 clone 的 git 仓库（本地镜像 + git diff 取增量）、或本地笔记目录（按文件修改时间筛选变更）；公开仓库不需要 token
 - **增量巡检**：只统计上一次巡检之后编辑 / 提交过的文件，每次巡检后自动推进基准时间（首次巡检回看最近 `lookbackDays` 天，默认 1）；本地目录按文件修改时间，git 源按提交时间
-- **客观数字代码算**（提交数、活跃天数、增删行数、变更文件与目录分布），**主观评价交给 DeepSeek**（JSON 模式）：一句话总结、学习量等级（A/B/C/D）+ 评语、0–5 条建议、每个目标的建议进度、路线图条目的建议完成
+- **客观数字代码算**（提交数、活跃天数、增删行数、变更文件与目录分布），**主观评价交给 DeepSeek**（JSON 模式）：上下文同时带上**用户档案**、**学习路线各阶段/条目的完成情况**与**全部个人待办（未完成 / 已完成及完成日期）**，据此综合评价每个目标的完成进度（`goal_updates` 建议卡片确认后应用），并给出一句话总结、学习量等级（A/B/C/D）+ 评语、0–5 条建议、路线图条目的建议完成
 - 送给 LLM 的上下文有上限：提交 / 文件列表各最多 60 条，最多 12 个文件片段（各 30 行、1600 字符）
 - 历史报告存 `reports/`（保留最近 20 份）；system prompt 可用 `prompt.md` 外置覆盖，调 prompt 不用重新编译
 
@@ -63,7 +63,7 @@ flowchart LR
     A[(巡检资料位置<br/>GitHub · CNB · 本地目录)] -->|上次巡检之后的变更| B[客观指标<br/>提交 / 活跃天 / 行数]
     A -->|文件片段截断| C[上下文组装]
     B --> C
-    D[目标 · 路线图 · 待办] --> C
+    D[档案 · 目标 · 路线图 · 待办] --> C
     C -->|JSON 模式| E[DeepSeek]
     E --> F[巡检报告<br/>总结 · 学习量 · 建议]
     F -->|人工确认「应用」| D
@@ -191,7 +191,7 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 - Runs daily at a fixed time (default 22:30, configurable); catches up on launch if overdue; resumes after sleep/offline
 - **Configurable notes location**: a GitHub repo (URL or `owner/repo`, REST API), any clonable git repo such as CNB (local mirror + git diff), or a local notes folder (changed files by mtime). Public repos need no token.
 - **Incremental**: only files and commits changed since the previous inspection are inspected (the first run looks back `lookbackDays` days, default 1). Local folders use file mtime; git sources use commit time.
-- **Objective metrics computed in code** (commits, active days, added/deleted lines, changed files & top paths); **qualitative review by DeepSeek** (JSON mode): one-line summary, learning-volume grade (A/B/C/D) + comment, 0–5 findings, suggested goal progress, suggested roadmap item completion
+- **Objective metrics computed in code** (commits, active days, added/deleted lines, changed files & top paths); **qualitative review by DeepSeek** (JSON mode): the prompt also includes the **user profile**, **roadmap stage/item completion** and **all personal todos (open / done with completion dates)** so goal progress is judged against everything; returns one-line summary, learning-volume grade (A/B/C/D) + comment, 0–5 findings, suggested goal progress, suggested roadmap item completion
 - Bounded context: up to 60 commits, 60 files, 12 file excerpts (30 lines / 1600 chars each)
 - Reports kept in `reports/` (latest 20); override the system prompt via `prompt.md` without rebuilding
 

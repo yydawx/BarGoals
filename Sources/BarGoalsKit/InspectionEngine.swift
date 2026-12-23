@@ -117,7 +117,7 @@ public enum InspectionContextBuilder {
 
 public enum PromptBuilder {
     public static let defaultSystemPrompt = """
-    你是一个严谨的学习与项目进展分析师。根据用户提供的客观数据和笔记摘要，评估其近期学习量，并为现有目标给出进度建议。你只输出一个 JSON 对象，不要输出任何其他文字或代码块标记。
+    你是一个严谨的学习与项目进展分析师。根据用户档案、目标、学习路线完成情况、全部个人待办完成情况，以及客观数据和笔记摘要，评估其近期学习量，并综合评估现有目标的完成进度建议。你只输出一个 JSON 对象，不要输出任何其他文字或代码块标记。
     """
 
     public static func systemPrompt(override: String?) -> String {
@@ -137,6 +137,8 @@ public enum PromptBuilder {
         now: Date,
         goals: [Goal],
         roadmap: Roadmap?,
+        todos: [Todo] = [],
+        profile: String = "",
         metrics: InspectionMetrics,
         commits: [GitHubCommit],
         files: [GitHubFileChange],
@@ -161,10 +163,15 @@ public enum PromptBuilder {
         }
         out += "\n"
 
+        out += "## 用户档案（与目标相关的长期个人信息）\n"
+        let trimmedProfile = profile.trimmingCharacters(in: .whitespacesAndNewlines)
+        out += trimmedProfile.isEmpty ? "（空）\n" : trimmedProfile + "\n"
+        out += "\n"
+
         if let roadmap, !roadmap.stages.isEmpty {
             out += "## 学习路线：\(roadmap.title)\n"
             for stage in roadmap.stages {
-                out += "- 阶段「\(stage.title)」\n"
+                out += "- 阶段「\(stage.title)」（已完成 \(stage.doneCount)/\(stage.items.count)）\n"
                 for item in stage.items {
                     out += "  - [\(item.isDone ? "x" : " ")] \(item.title)\n"
                     if let note = item.note, !note.isEmpty {
@@ -174,6 +181,8 @@ public enum PromptBuilder {
             }
             out += "\n"
         }
+
+        out += todoSection(todos: todos, now: now)
 
         out += "## 本次巡检范围\n"
         if let since {
@@ -218,17 +227,41 @@ public enum PromptBuilder {
 
         out += """
         ## 任务
-        根据以上客观数据与笔记内容：
+        综合用户档案（背景、时间安排与约束）、现有目标、学习路线各阶段与条目的完成情况、全部个人待办的完成情况，以及本次的客观数据与笔记内容：
         1. 总结本期进展（summary，不超过 60 字）。
         2. 评价近期学习量（learning_volume.grade 用 A/B/C/D 等级，comment 不超过 100 字）。
         3. 给出 0-5 条观察或建议（findings）。
-        4. 若某个现有目标确有进展，可给出建议进度（goal_updates：goal 必须原样使用「现有目标」中的标题，suggested_progress 为 0-1 小数，reason 不超过 50 字）；没有进展就不要给。
+        4. 综合评估每个现有目标的完成进度：结合路线图完成比例、全部待办的完成情况、档案中的时间约束与近期笔记/提交证据，有依据时给出 goal_updates（goal 必须原样使用「现有目标」中的标题，suggested_progress 为 0-1 小数，reason 不超过 50 字并说明主要依据）；认为当前进度合理可省略。
         5. 若学习路线中有条目看起来已完成/未完成，可给出 roadmap_updates（stage/item 原样使用路线图中标题，suggested_done 为 true/false，reason 不超过 50 字）；没有就留空数组。
 
         ## 输出 JSON 格式（只输出该 JSON，严格使用下列字段名与类型，不要添加额外字段）
         {"summary":"...","learning_volume":{"grade":"B","comment":"..."},"findings":["..."],"goal_updates":[{"goal":"...","suggested_progress":0.6,"reason":"..."}],"roadmap_updates":[{"stage":"...","item":"...","suggested_done":true,"reason":"..."}]}
         注意：suggested_progress 必须是 0 到 1 的小数（不要写成百分比或字符串）；suggested_done 必须是 true/false。
         """
+        return out
+    }
+
+    private static func todoSection(todos: [Todo], now: Date) -> String {
+        var out = "## 个人待办完成情况（全部）\n"
+        let done = todos.filter(\.isDone)
+        let active = todos.filter { !$0.isDone }
+        let weekAgo = now.addingTimeInterval(-7 * 24 * 3600)
+        let recentDone = done.filter { ($0.completedAt ?? .distantPast) >= weekAgo }.count
+        out += "共 \(todos.count) 项：已完成 \(done.count) 项，未完成 \(active.count) 项（最近 7 天完成 \(recentDone) 项）\n"
+        if !active.isEmpty {
+            out += "未完成：\n"
+            for todo in active.sorted(by: { $0.createdAt < $1.createdAt }) {
+                out += "- [ ] \(todo.title)（创建于 \(shortDate(todo.createdAt))）\n"
+            }
+        }
+        if !done.isEmpty {
+            out += "已完成：\n"
+            for todo in done.sorted(by: { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }) {
+                let when = todo.completedAt.map { shortDate($0) } ?? "未知"
+                out += "- [x] \(todo.title)（完成于 \(when)）\n"
+            }
+        }
+        out += "\n"
         return out
     }
 }
@@ -454,6 +487,8 @@ public struct InspectorEngine {
     public func inspect(
         goals: [Goal],
         roadmap: Roadmap?,
+        todos: [Todo] = [],
+        profile: String = "",
         state: RuntimeState,
         now: Date = Date(),
         llm: LLMCompleting? = nil,
@@ -519,6 +554,8 @@ public struct InspectorEngine {
             now: now,
             goals: goals,
             roadmap: roadmap,
+            todos: todos,
+            profile: profile,
             metrics: metrics,
             commits: delta.commits,
             files: files,

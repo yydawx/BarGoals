@@ -51,9 +51,12 @@ struct HarnessMain {
         let state = StateStore.load()
         let engine = InspectorEngine(config: config)
         do {
+            let profile = (try? String(contentsOf: AppPaths.profileFile, encoding: .utf8)) ?? ""
             let outcome = try await engine.inspect(
                 goals: store.sortedGoals(),
                 roadmap: store.roadmap,
+                todos: store.todos,
+                profile: profile,
                 state: state,
                 dryRun: dryRun
             )
