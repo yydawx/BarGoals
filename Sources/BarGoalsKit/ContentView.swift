@@ -1037,7 +1037,11 @@ public struct ContentView: View {
 
     private func commitFocusEdit(_ session: FocusSession) {
         guard let times = editingTimes else { return }
-        store.updateFocusSession(id: session.id, startedAt: times.start, endedAt: times.end)
+        store.updateFocusSession(
+            id: session.id,
+            endedAt: times.end,
+            duration: times.end.timeIntervalSince(times.start)
+        )
         editingSessionID = nil
     }
 

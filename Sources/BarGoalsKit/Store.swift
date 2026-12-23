@@ -8,8 +8,7 @@ public final class Store: ObservableObject {
     @Published public private(set) var roadmap: Roadmap?
     @Published public private(set) var focusSessions: [FocusSession] = []
     @Published public private(set) var focusStart: Date?
-    @Published public private(set) var focusPausedAt: Date?
-    @Published public private(set) var focusPausedTotal: TimeInterval = 0
+    @Published public private(set) var focusPausedElapsed: TimeInterval?
 
     public let fileURL: URL
 
@@ -22,8 +21,7 @@ public final class Store: ObservableObject {
         var roadmap: Roadmap?
         var focusSessions: [FocusSession]?
         var focusStart: Date?
-        var focusPausedAt: Date?
-        var focusPausedTotal: TimeInterval?
+        var focusPausedElapsed: TimeInterval?
     }
 
     private static let encoder: JSONEncoder = {
@@ -219,59 +217,54 @@ public final class Store: ObservableObject {
 
     // MARK: - Focus
 
-    public var isFocusRunning: Bool { focusStart != nil && focusPausedAt == nil }
-    public var isFocusPaused: Bool { focusStart != nil && focusPausedAt != nil }
+    public var isFocusRunning: Bool { focusStart != nil && focusPausedElapsed == nil }
+    public var isFocusPaused: Bool { focusStart != nil && focusPausedElapsed != nil }
 
     public func focusElapsed(at date: Date? = nil) -> TimeInterval {
         guard let start = focusStart else { return 0 }
-        let reference = focusPausedAt ?? date ?? now()
-        return max(0, reference.timeIntervalSince(start) - focusPausedTotal)
+        if let paused = focusPausedElapsed { return paused }
+        return max(0, (date ?? now()).timeIntervalSince(start))
     }
 
     public func startFocus() {
         guard focusStart == nil else { return }
         focusStart = now()
-        focusPausedAt = nil
-        focusPausedTotal = 0
+        focusPausedElapsed = nil
         save()
     }
 
     public func pauseFocus() {
-        guard focusStart != nil, focusPausedAt == nil else { return }
-        focusPausedAt = now()
+        guard let start = focusStart, focusPausedElapsed == nil else { return }
+        focusPausedElapsed = max(0, now().timeIntervalSince(start))
         save()
     }
 
     public func resumeFocus() {
-        guard let pausedAt = focusPausedAt else { return }
-        focusPausedTotal += max(0, now().timeIntervalSince(pausedAt))
-        focusPausedAt = nil
+        guard let paused = focusPausedElapsed else { return }
+        focusStart = now().addingTimeInterval(-paused)
+        focusPausedElapsed = nil
         save()
     }
 
     @discardableResult
     public func stopFocus() -> FocusSession? {
         guard let start = focusStart else { return nil }
-        let end = max(focusPausedAt ?? now(), start)
-        let paused = focusPausedTotal
+        let end = focusPausedElapsed.map { start.addingTimeInterval($0) } ?? max(now(), start)
+        let elapsed = end.timeIntervalSince(start)
         focusStart = nil
-        focusPausedAt = nil
-        focusPausedTotal = 0
-        let session = FocusSession(startedAt: start, endedAt: end, pausedDuration: paused > 0 ? paused : nil)
+        focusPausedElapsed = nil
+        let session = FocusSession(endedAt: end, duration: elapsed)
         focusSessions.append(session)
         save()
         return session
     }
 
-    public func updateFocusSession(id: UUID, startedAt: Date, endedAt: Date) {
+    public func updateFocusSession(id: UUID, endedAt: Date, duration: TimeInterval) {
         guard let index = focusSessions.firstIndex(where: { $0.id == id }) else { return }
-        let end = max(endedAt, startedAt)
-        guard focusSessions[index].startedAt != startedAt
-            || focusSessions[index].endedAt != end
-            || focusSessions[index].pausedDuration != nil else { return }
-        focusSessions[index].startedAt = startedAt
-        focusSessions[index].endedAt = end
-        focusSessions[index].pausedDuration = nil
+        let clamped = max(0, duration)
+        guard focusSessions[index].endedAt != endedAt || focusSessions[index].duration != clamped else { return }
+        focusSessions[index].endedAt = endedAt
+        focusSessions[index].duration = clamped
         save()
     }
 
@@ -359,8 +352,7 @@ public final class Store: ObservableObject {
             roadmap = file.roadmap
             focusSessions = file.focusSessions ?? []
             focusStart = file.focusStart
-            focusPausedAt = file.focusPausedAt
-            focusPausedTotal = file.focusPausedTotal ?? 0
+            focusPausedElapsed = file.focusPausedElapsed
         } catch {
             let stamp = Int(Date().timeIntervalSince1970)
             let backup = fileURL
@@ -379,8 +371,7 @@ public final class Store: ObservableObject {
                 roadmap: roadmap,
                 focusSessions: focusSessions.isEmpty ? nil : focusSessions,
                 focusStart: focusStart,
-                focusPausedAt: focusPausedAt,
-                focusPausedTotal: focusPausedTotal > 0 ? focusPausedTotal : nil
+                focusPausedElapsed: focusPausedElapsed
             ))
             try data.write(to: fileURL, options: .atomic)
         } catch {

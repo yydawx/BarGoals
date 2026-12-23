@@ -58,19 +58,43 @@ public struct TodoGroups: Equatable {
 
 public struct FocusSession: Identifiable, Codable, Equatable, Hashable {
     public var id: UUID
-    public var startedAt: Date
     public var endedAt: Date
-    public var pausedDuration: TimeInterval?
+    public var duration: TimeInterval
 
-    public init(id: UUID = UUID(), startedAt: Date, endedAt: Date, pausedDuration: TimeInterval? = nil) {
-        self.id = id
-        self.startedAt = startedAt
-        self.endedAt = endedAt
-        self.pausedDuration = pausedDuration
+    public var startedAt: Date {
+        endedAt.addingTimeInterval(-duration)
     }
 
-    public var duration: TimeInterval {
-        max(0, endedAt.timeIntervalSince(startedAt) - (pausedDuration ?? 0))
+    public init(id: UUID = UUID(), endedAt: Date, duration: TimeInterval) {
+        self.id = id
+        self.endedAt = endedAt
+        self.duration = max(0, duration)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, endedAt, duration
+        case startedAt, pausedDuration
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        endedAt = try container.decode(Date.self, forKey: .endedAt)
+        if let saved = try container.decodeIfPresent(TimeInterval.self, forKey: .duration) {
+            duration = max(0, saved)
+        } else {
+            // 旧记录只存 startedAt/endedAt（可能带 pausedDuration），折算成 duration
+            let legacyStart = try container.decode(Date.self, forKey: .startedAt)
+            let paused = try container.decodeIfPresent(TimeInterval.self, forKey: .pausedDuration) ?? 0
+            duration = max(0, endedAt.timeIntervalSince(legacyStart) - paused)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(endedAt, forKey: .endedAt)
+        try container.encode(duration, forKey: .duration)
     }
 }
 
