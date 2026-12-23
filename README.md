@@ -40,7 +40,7 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - **待办** — 回车快速添加今天要做的事；点圆圈完成/取消；没做完的自动顺延（带「昨天」或日期标记），以前完成的自动隐藏。底部两个子页入口：
   - **完成历史与统计**：今日 / 本周 / 本月 / 累计完成数、近 7 天完成柱状图、全部已完成待办列表（可删除）
   - **AI 规划今日待办**：填「今日空闲小时数」（支持小数）+ 可选提示词（留空用默认策略），DeepSeek 结合目标 / 路线图 / 已有待办规划 2–8 条（带预计时长与理由）→ 勾选审核 → 导入所选
-- **专注** — 开始 / 停止计时，大字实时走秒；今日次数与合计；计时中状态持久化（重启不断档）。「历史记录与统计 ›」子页：今日 / 本周 / 本月 / 累计 + 近 7 天柱状图 + 全部记录，✎ 可修改**起止时间（日期 + 时分 + 秒）**、× 删除
+- **专注** — 开始 / 暂停 / 继续 / 结束计时（暂停时长不计入专注时长），大字实时走秒；今日次数与合计；计时中 / 暂停状态持久化（重启不断档）。打开「悬浮卡片」开关后，一个只有开始 / 暂停 / 结束的迷你计时卡片常驻在所有窗口之上（可拖动，跨桌面与全屏可见）。「历史记录与统计 ›」子页：今日 / 本周 / 本月 / 累计 + 近 7 天柱状图 + 全部记录，✎ 可修改**起止时间（日期 + 时分 + 秒）**、× 删除
 - **目标** — 标题、截止倒计时（逾期标红）、拖动滑块调进度（5% 步进）、悬停删除；`+` 添加（可选截止日期）；文字可选中复制
 - **路线图** — 学习路线：阶段进度条 + 完成计数，点箭头展开/收起并勾选条目；条目下方显示验收标准备注，条目右侧 ✎（或右键）可手动编辑备注；阶段名、条目与备注文字均可选中复制
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
@@ -177,7 +177,7 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 - **Todos** — quick-add with Enter, check/uncheck, unfinished items roll over (tagged "yesterday" or by date), older completed ones hide automatically. Two sub-page entries at the bottom:
   - **Completion history & stats**: today / this week / this month / all-time counts, last-7-day bar chart, list of all completed todos (deletable)
   - **AI plan today's todos**: enter free hours (decimals OK) + optional prompt (default strategy if empty); DeepSeek plans 2–8 items with estimated minutes and reasons from your goals / roadmap / existing todos → review & toggle → import selected
-- **Focus** — start/stop timer with big live readout; today's count & total; running state persists across restarts. "History & stats ›" sub-page: today / week / month / total + 7-day chart + all sessions; ✎ edits **start/end time (date + hour:minute + seconds)**, × deletes
+- **Focus** — start / pause / resume / stop timer (paused time is excluded from focus duration) with big live readout; today's count & total; running and paused state persists across restarts. Turn on the "悬浮卡片" switch to keep a tiny start / pause / stop timer card floating above all windows — draggable, visible across Spaces and full-screen apps. "History & stats ›" sub-page: today / week / month / total + 7-day chart + all sessions; ✎ edits **start/end time (date + hour:minute + seconds)**, × deletes
 - **Goals** — title, deadline countdown (overdue in red), slider progress (5% steps), hover delete; `+` to add (optional deadline); text is selectable
 - **Roadmap** — learning roadmap with per-stage progress bars; expand a stage with the chevron to check off items; acceptance notes show under each item and the pencil button (or context menu) edits them inline; stage, item and note text is selectable
 - **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"

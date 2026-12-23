@@ -61,6 +61,7 @@ public struct ContentView: View {
     @State private var profileDraft = ""
     @State private var pasteMonitor: Any?
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
+    @AppStorage(FocusFloatPanelSetting.key) private var showFocusFloatPanel = false
 
     private var selectedTab: AppTab {
         AppTab(rawValue: storedTab) ?? .todos
@@ -648,26 +649,45 @@ public struct ContentView: View {
         let sessionsToday = store.focusSessions.filter { Calendar.current.isDateInToday($0.startedAt) }
         let todayTotal = store.todayFocusDuration()
         return VStack(spacing: 0) {
-            if let start = store.focusStart {
-                Text("专注中")
+            if store.focusStart != nil {
+                Text(store.isFocusPaused ? "已暂停" : "专注中")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(height: 16)
                     .padding(.top, 16)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(Self.formatElapsed(context.date.timeIntervalSince(start)))
+                    Text(FocusText.elapsed(store.focusElapsed(at: context.date)))
                         .font(.system(size: 30, weight: .semibold).monospacedDigit())
                         .frame(height: 40)
                 }
                 .padding(.top, 4)
-                Button {
-                    store.stopFocus()
-                    editingSessionID = nil
-                } label: {
-                    Label("停止", systemImage: "stop.fill")
-                        .frame(minWidth: 96)
+                HStack(spacing: 8) {
+                    if store.isFocusPaused {
+                        Button {
+                            store.resumeFocus()
+                        } label: {
+                            Label("继续", systemImage: "play.fill")
+                                .frame(minWidth: 72)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button {
+                            store.pauseFocus()
+                        } label: {
+                            Label("暂停", systemImage: "pause.fill")
+                                .frame(minWidth: 72)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    Button {
+                        store.stopFocus()
+                        editingSessionID = nil
+                    } label: {
+                        Label("结束", systemImage: "stop.fill")
+                            .frame(minWidth: 72)
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.borderedProminent)
                 .frame(height: 30)
                 .padding(.top, 12)
                 Text(focusSummary(sessionsToday: sessionsToday.count, todayTotal: todayTotal))
@@ -700,20 +720,32 @@ public struct ContentView: View {
                     .frame(height: 16)
                     .padding(.top, 8)
             }
-            Button {
-                editingSessionID = nil
-                focusDetail = true
-            } label: {
-                HStack(spacing: 2) {
-                    Text("历史记录与统计")
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+            ZStack {
+                Button {
+                    editingSessionID = nil
+                    focusDetail = true
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("历史记录与统计")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .contentShape(Rectangle())
                 }
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                HStack {
+                    Spacer()
+                    Toggle("悬浮卡片", isOn: $showFocusFloatPanel)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .help("小卡片悬浮在所有窗口之上，可拖动")
+                        .accessibilityLabel("悬浮卡片")
+                }
             }
-            .buttonStyle(.plain)
             .frame(height: 16)
             .padding(.top, 8)
             Color.clear.frame(height: 12)
@@ -1027,15 +1059,6 @@ public struct ContentView: View {
         let h = minutes / 60
         let m = minutes % 60
         return m == 0 ? "\(h) 小时" : "\(h) 小时 \(m) 分"
-    }
-
-    private static func formatElapsed(_ elapsed: TimeInterval) -> String {
-        let total = max(0, Int(elapsed))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%02d:%02d", m, s)
     }
 
     private static let focusStartFormatter: DateFormatter = {

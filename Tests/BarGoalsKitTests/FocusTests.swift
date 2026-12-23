@@ -75,6 +75,114 @@ struct FocusTests {
         #expect(store.focusSessions.isEmpty)
     }
 
+    @Test func pauseFreezesElapsedAndExcludesPauseFromSession() {
+        let (dir, fileURL) = tempFileURL("pause")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var clock = t0
+        let store = Store(fileURL: fileURL, now: { clock })
+
+        store.pauseFocus()
+        #expect(store.focusStart == nil)
+        #expect(!store.isFocusPaused)
+
+        store.startFocus()
+        #expect(store.isFocusRunning)
+        clock = t0.addingTimeInterval(10 * 60)
+        store.pauseFocus()
+        #expect(store.isFocusPaused)
+        #expect(!store.isFocusRunning)
+
+        clock = t0.addingTimeInterval(25 * 60)
+        #expect(store.focusElapsed() == 10 * 60)
+        store.pauseFocus()
+        store.startFocus()
+        #expect(store.isFocusPaused)
+
+        store.resumeFocus()
+        #expect(store.isFocusRunning)
+        clock = t0.addingTimeInterval(30 * 60)
+        #expect(store.focusElapsed() == 15 * 60)
+
+        clock = t0.addingTimeInterval(35 * 60)
+        let session = store.stopFocus()
+        #expect(session?.startedAt == t0)
+        #expect(session?.endedAt == t0.addingTimeInterval(35 * 60))
+        #expect(session?.pausedDuration == TimeInterval(15 * 60))
+        #expect(session?.duration == TimeInterval(20 * 60))
+        #expect(store.focusStart == nil)
+        #expect(store.focusPausedAt == nil)
+        #expect(store.focusPausedTotal == 0)
+        #expect(store.focusElapsed() == 0)
+
+        let reloaded = Store(fileURL: fileURL, now: { clock })
+        #expect(reloaded.focusSessions == store.focusSessions)
+        #expect(reloaded.focusSessions[0].pausedDuration == TimeInterval(15 * 60))
+        #expect(reloaded.focusSessions[0].duration == TimeInterval(20 * 60))
+    }
+
+    @Test func stopWhilePausedEndsAtPauseTime() {
+        let (dir, fileURL) = tempFileURL("pause-stop")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var clock = t0
+        let store = Store(fileURL: fileURL, now: { clock })
+        store.startFocus()
+        clock = t0.addingTimeInterval(10 * 60)
+        store.pauseFocus()
+        clock = t0.addingTimeInterval(40 * 60)
+        let session = store.stopFocus()
+        #expect(session?.endedAt == t0.addingTimeInterval(10 * 60))
+        #expect(session?.duration == TimeInterval(10 * 60))
+        #expect(session?.pausedDuration == nil)
+        #expect(!store.isFocusPaused)
+    }
+
+    @Test func pausedStatePersistsAcrossReload() {
+        let (dir, fileURL) = tempFileURL("pause-reload")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var clock = t0
+        let store = Store(fileURL: fileURL, now: { clock })
+        store.startFocus()
+        clock = t0.addingTimeInterval(10 * 60)
+        store.pauseFocus()
+
+        clock = t0.addingTimeInterval(20 * 60)
+        let reloaded = Store(fileURL: fileURL, now: { clock })
+        #expect(reloaded.isFocusPaused)
+        #expect(reloaded.focusPausedAt == t0.addingTimeInterval(10 * 60))
+        #expect(reloaded.focusElapsed() == 10 * 60)
+
+        reloaded.resumeFocus()
+        clock = t0.addingTimeInterval(25 * 60)
+        #expect(reloaded.focusElapsed() == 15 * 60)
+        reloaded.stopFocus()
+        #expect(reloaded.focusSessions[0].duration == TimeInterval(15 * 60))
+        #expect(reloaded.focusSessions[0].pausedDuration == TimeInterval(10 * 60))
+    }
+
+    @Test func editingTimesClearsPausedDuration() {
+        let (dir, fileURL) = tempFileURL("pause-edit")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var clock = t0
+        let store = Store(fileURL: fileURL, now: { clock })
+        store.startFocus()
+        clock = t0.addingTimeInterval(5 * 60)
+        store.pauseFocus()
+        clock = t0.addingTimeInterval(15 * 60)
+        store.resumeFocus()
+        clock = t0.addingTimeInterval(25 * 60)
+        let session = store.stopFocus()
+        #expect(session?.pausedDuration == TimeInterval(10 * 60))
+        #expect(session?.duration == TimeInterval(15 * 60))
+
+        store.updateFocusSession(id: session!.id, startedAt: t0, endedAt: t0.addingTimeInterval(20 * 60))
+        #expect(store.focusSessions[0].pausedDuration == nil)
+        #expect(store.focusSessions[0].duration == TimeInterval(20 * 60))
+    }
+
     @Test func todayDurationSumsTodayOnly() {
         let (dir, fileURL) = tempFileURL("today")
         defer { try? FileManager.default.removeItem(at: dir) }

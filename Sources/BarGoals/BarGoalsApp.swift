@@ -5,13 +5,17 @@ import BarGoalsKit
 struct BarGoalsApp: App {
     @StateObject private var store: Store
     @StateObject private var coordinator: InspectionCoordinator
+    private let floatPanel: FocusFloatPanelController
 
     init() {
         let store = Store()
         let coordinator = InspectionCoordinator(store: store)
+        let floatPanel = FocusFloatPanelController(store: store)
         _store = StateObject(wrappedValue: store)
         _coordinator = StateObject(wrappedValue: coordinator)
+        self.floatPanel = floatPanel
         coordinator.start()
+        floatPanel.start()
     }
 
     var body: some Scene {

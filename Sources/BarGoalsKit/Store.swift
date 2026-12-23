@@ -8,6 +8,8 @@ public final class Store: ObservableObject {
     @Published public private(set) var roadmap: Roadmap?
     @Published public private(set) var focusSessions: [FocusSession] = []
     @Published public private(set) var focusStart: Date?
+    @Published public private(set) var focusPausedAt: Date?
+    @Published public private(set) var focusPausedTotal: TimeInterval = 0
 
     public let fileURL: URL
 
@@ -20,6 +22,8 @@ public final class Store: ObservableObject {
         var roadmap: Roadmap?
         var focusSessions: [FocusSession]?
         var focusStart: Date?
+        var focusPausedAt: Date?
+        var focusPausedTotal: TimeInterval?
     }
 
     private static let encoder: JSONEncoder = {
@@ -215,18 +219,45 @@ public final class Store: ObservableObject {
 
     // MARK: - Focus
 
+    public var isFocusRunning: Bool { focusStart != nil && focusPausedAt == nil }
+    public var isFocusPaused: Bool { focusStart != nil && focusPausedAt != nil }
+
+    public func focusElapsed(at date: Date? = nil) -> TimeInterval {
+        guard let start = focusStart else { return 0 }
+        let reference = focusPausedAt ?? date ?? now()
+        return max(0, reference.timeIntervalSince(start) - focusPausedTotal)
+    }
+
     public func startFocus() {
         guard focusStart == nil else { return }
         focusStart = now()
+        focusPausedAt = nil
+        focusPausedTotal = 0
+        save()
+    }
+
+    public func pauseFocus() {
+        guard focusStart != nil, focusPausedAt == nil else { return }
+        focusPausedAt = now()
+        save()
+    }
+
+    public func resumeFocus() {
+        guard let pausedAt = focusPausedAt else { return }
+        focusPausedTotal += max(0, now().timeIntervalSince(pausedAt))
+        focusPausedAt = nil
         save()
     }
 
     @discardableResult
     public func stopFocus() -> FocusSession? {
         guard let start = focusStart else { return nil }
+        let end = max(focusPausedAt ?? now(), start)
+        let paused = focusPausedTotal
         focusStart = nil
-        let end = max(now(), start)
-        let session = FocusSession(startedAt: start, endedAt: end)
+        focusPausedAt = nil
+        focusPausedTotal = 0
+        let session = FocusSession(startedAt: start, endedAt: end, pausedDuration: paused > 0 ? paused : nil)
         focusSessions.append(session)
         save()
         return session
@@ -235,9 +266,12 @@ public final class Store: ObservableObject {
     public func updateFocusSession(id: UUID, startedAt: Date, endedAt: Date) {
         guard let index = focusSessions.firstIndex(where: { $0.id == id }) else { return }
         let end = max(endedAt, startedAt)
-        guard focusSessions[index].startedAt != startedAt || focusSessions[index].endedAt != end else { return }
+        guard focusSessions[index].startedAt != startedAt
+            || focusSessions[index].endedAt != end
+            || focusSessions[index].pausedDuration != nil else { return }
         focusSessions[index].startedAt = startedAt
         focusSessions[index].endedAt = end
+        focusSessions[index].pausedDuration = nil
         save()
     }
 
@@ -325,6 +359,8 @@ public final class Store: ObservableObject {
             roadmap = file.roadmap
             focusSessions = file.focusSessions ?? []
             focusStart = file.focusStart
+            focusPausedAt = file.focusPausedAt
+            focusPausedTotal = file.focusPausedTotal ?? 0
         } catch {
             let stamp = Int(Date().timeIntervalSince1970)
             let backup = fileURL
@@ -342,7 +378,9 @@ public final class Store: ObservableObject {
                 goals: goals,
                 roadmap: roadmap,
                 focusSessions: focusSessions.isEmpty ? nil : focusSessions,
-                focusStart: focusStart
+                focusStart: focusStart,
+                focusPausedAt: focusPausedAt,
+                focusPausedTotal: focusPausedTotal > 0 ? focusPausedTotal : nil
             ))
             try data.write(to: fileURL, options: .atomic)
         } catch {

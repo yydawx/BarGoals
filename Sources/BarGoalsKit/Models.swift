@@ -60,15 +60,17 @@ public struct FocusSession: Identifiable, Codable, Equatable, Hashable {
     public var id: UUID
     public var startedAt: Date
     public var endedAt: Date
+    public var pausedDuration: TimeInterval?
 
-    public init(id: UUID = UUID(), startedAt: Date, endedAt: Date) {
+    public init(id: UUID = UUID(), startedAt: Date, endedAt: Date, pausedDuration: TimeInterval? = nil) {
         self.id = id
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.pausedDuration = pausedDuration
     }
 
     public var duration: TimeInterval {
-        max(0, endedAt.timeIntervalSince(startedAt))
+        max(0, endedAt.timeIntervalSince(startedAt) - (pausedDuration ?? 0))
     }
 }
 
