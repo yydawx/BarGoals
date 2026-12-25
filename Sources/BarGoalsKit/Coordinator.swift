@@ -32,19 +32,22 @@ public final class InspectionCoordinator: ObservableObject {
     @Published public private(set) var userProfile: String = ""
 
     private var timer: Timer?
+    private let chatFileURL: URL
 
     public init(
         store: Store,
         reportStore: ReportStore = ReportStore(),
         config: AppConfig = ConfigStore.load(),
-        state: RuntimeState = StateStore.load()
+        state: RuntimeState = StateStore.load(),
+        chatFileURL: URL = AppPaths.assistantChatFile
     ) {
         self.store = store
         self.reportStore = reportStore
         self.config = config
         self.state = state
+        self.chatFileURL = chatFileURL
         self.latestReport = reportStore.latest()
-        self.assistantMessages = Self.loadAssistantMessages()
+        self.assistantMessages = Self.loadAssistantMessages(from: chatFileURL)
         self.userProfile = (try? String(contentsOf: AppPaths.profileFile, encoding: .utf8)) ?? ""
     }
 
@@ -158,6 +161,24 @@ public final class InspectionCoordinator: ObservableObject {
               let ai = report.chatHistory?[mi].actions?.firstIndex(where: { $0.id == actionID }) else { return }
         guard report.chatHistory![mi].actions![ai].applied != true else { return }
         report.chatHistory?[mi].actions?[ai].ignored = true
+        latestReport = report
+        try? reportStore.save(report)
+    }
+
+    /// 一键应用某一聊轮消息里的全部待处理建议，不影响其它轮次。
+    public func applyAllChatActions(messageID: UUID) {
+        guard var report = latestReport,
+              let mi = report.chatHistory?.firstIndex(where: { $0.id == messageID }) else { return }
+        let pending = report.chatHistory![mi].pendingActions
+        guard !pending.isEmpty else { return }
+        let result = applyPendingInBatch(pending)
+        if var actions = report.chatHistory?[mi].actions {
+            for i in actions.indices where result.applied.contains(actions[i].id) {
+                actions[i].applied = true
+            }
+            report.chatHistory?[mi].actions = actions
+        }
+        chatError = result.failedCount > 0 ? "\(result.failedCount) 项建议未找到对应条目，未应用" : nil
         latestReport = report
         try? reportStore.save(report)
     }
@@ -432,8 +453,8 @@ public final class InspectionCoordinator: ObservableObject {
         return d
     }()
 
-    private static func loadAssistantMessages() -> [AssistantMessage] {
-        guard let data = try? Data(contentsOf: AppPaths.assistantChatFile),
+    private static func loadAssistantMessages(from url: URL) -> [AssistantMessage] {
+        guard let data = try? Data(contentsOf: url),
               let messages = try? assistantDecoder.decode([AssistantMessage].self, from: data) else {
             return []
         }
@@ -443,11 +464,11 @@ public final class InspectionCoordinator: ObservableObject {
     private func saveAssistantMessages() {
         do {
             try FileManager.default.createDirectory(
-                at: AppPaths.assistantChatFile.deletingLastPathComponent(),
+                at: chatFileURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
             let data = try Self.assistantEncoder.encode(assistantMessages)
-            try data.write(to: AppPaths.assistantChatFile, options: .atomic)
+            try data.write(to: chatFileURL, options: .atomic)
         } catch {
             NSLog("BarGoals: 保存助手对话失败：\(error)")
         }
@@ -526,6 +547,22 @@ public final class InspectionCoordinator: ObservableObject {
         }
     }
 
+    /// 一键应用某一条助手消息里的全部待处理建议（已单独忽略/已应用的跳过）。
+    public func applyAllAssistantActions(messageID: UUID) {
+        guard let index = assistantMessages.firstIndex(where: { $0.id == messageID }) else { return }
+        let pending = assistantMessages[index].pendingActions
+        guard !pending.isEmpty else { return }
+        let result = applyPendingInBatch(pending)
+        if var actions = assistantMessages[index].actions {
+            for i in actions.indices where result.applied.contains(actions[i].id) {
+                actions[i].applied = true
+            }
+            assistantMessages[index].actions = actions
+        }
+        assistantError = result.failedCount > 0 ? "\(result.failedCount) 项建议未找到对应条目，未应用" : nil
+        saveAssistantMessages()
+    }
+
     public func ignoreAssistantAction(messageID: UUID, actionID: UUID) {
         guard let mi = assistantMessages.firstIndex(where: { $0.id == messageID }),
               let ai = assistantMessages[mi].actions?.firstIndex(where: { $0.id == actionID }) else { return }
@@ -572,6 +609,16 @@ public final class InspectionCoordinator: ObservableObject {
         let target = roadmap.stages[si]
         guard let ii = TitleMatch.index(of: item, in: target.items.map(\.title)) else { return nil }
         return (target.id, target.items[ii].id)
+    }
+
+    private func applyPendingInBatch(_ actions: [AssistantAction]) -> (applied: Set<UUID>, failedCount: Int) {
+        var applied: Set<UUID> = []
+        store.performBatch {
+            for action in actions where applyToStore(action) {
+                applied.insert(action.id)
+            }
+        }
+        return (applied, actions.count - applied.count)
     }
 
     private func applyToStore(_ action: AssistantAction) -> Bool {

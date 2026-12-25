@@ -154,6 +154,13 @@ public struct ChatMessage: Codable, Equatable, Identifiable {
     }
 }
 
+public extension ChatMessage {
+    /// 本轮对话中尚未处理的建议（已应用或已忽略的不算）。
+    var pendingActions: [AssistantAction] {
+        (actions ?? []).filter { $0.applied != true && $0.ignored != true }
+    }
+}
+
 public struct InspectionReport: Codable, Equatable, Identifiable {
     public var id: UUID
     public var createdAt: Date

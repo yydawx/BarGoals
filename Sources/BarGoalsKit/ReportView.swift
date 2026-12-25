@@ -186,6 +186,14 @@ public struct ReportView: View {
                         ForEach(actions) { action in
                             chatActionRow(action, message: message)
                         }
+                        let pendingCount = message.pendingActions.count
+                        if pendingCount > 1 {
+                            Button("一键应用本轮建议（\(pendingCount) 项）") {
+                                coordinator.applyAllChatActions(messageID: message.id)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -14,6 +14,8 @@ public final class Store: ObservableObject {
 
     private let calendar: Calendar
     private let now: () -> Date
+    private var batchDepth = 0
+    private var pendingBatchSave = false
 
     private struct StoreFile: Codable {
         var todos: [Todo]
@@ -363,7 +365,22 @@ public final class Store: ObservableObject {
         }
     }
 
+    /// 批量修改只落盘一次，避免几十条建议连续写几十次整个数据文件。
+    public func performBatch(_ body: () -> Void) {
+        batchDepth += 1
+        body()
+        batchDepth -= 1
+        if batchDepth == 0, pendingBatchSave {
+            pendingBatchSave = false
+            save()
+        }
+    }
+
     private func save() {
+        if batchDepth > 0 {
+            pendingBatchSave = true
+            return
+        }
         do {
             let data = try Self.encoder.encode(StoreFile(
                 todos: todos,

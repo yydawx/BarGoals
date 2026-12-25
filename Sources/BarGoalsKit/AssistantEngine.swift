@@ -99,6 +99,13 @@ public struct AssistantMessage: Codable, Equatable, Identifiable {
     }
 }
 
+public extension AssistantMessage {
+    /// 本轮对话中尚未处理的建议（已应用或已忽略的不算）。
+    var pendingActions: [AssistantAction] {
+        (actions ?? []).filter { $0.applied != true && $0.ignored != true }
+    }
+}
+
 public struct ParsedAssistantReply: Equatable {
     public var reply: String
     public var actions: [AssistantAction]

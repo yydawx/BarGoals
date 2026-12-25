@@ -1608,8 +1608,18 @@ public struct ContentView: View {
                 .foregroundStyle(.secondary)
             }
             if !isUser, let actions = message.actions {
-                ForEach(actions) { action in
-                    assistantActionRow(action, message: message)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(actions) { action in
+                        assistantActionRow(action, message: message)
+                    }
+                    let pendingCount = message.pendingActions.count
+                    if pendingCount > 1 {
+                        Button("一键应用本轮建议（\(pendingCount) 项）") {
+                            coordinator.applyAllAssistantActions(messageID: message.id)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
                 }
             }
         }
