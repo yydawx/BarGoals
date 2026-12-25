@@ -57,6 +57,81 @@ enum FocusText {
     }
 }
 
+struct ChatText: View {
+    static let linesPerChunk = 12
+    static let collapseThresholdLines = 60
+    static let previewLines = 12
+
+    let text: String
+    var font: Font = .system(size: 12.5)
+
+    @State private var expanded = false
+
+    var body: some View {
+        let lines = text.components(separatedBy: "\n")
+        if lines.count > Self.collapseThresholdLines {
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    toggleButton("收起全文", systemImage: "chevron.up") { expanded = false }
+                    chunksView(Self.chunks(lines))
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    chunksView(Self.chunks(Array(lines.prefix(Self.previewLines))))
+                    toggleButton("展开全文（共 \(lines.count) 行）", systemImage: "chevron.down") { expanded = true }
+                }
+            }
+        } else {
+            chunksView(Self.chunks(lines))
+        }
+    }
+
+    static func chunks(_ lines: [String]) -> [String] {
+        guard lines.count > linesPerChunk else { return [lines.joined(separator: "\n")] }
+        var out: [String] = []
+        var start = 0
+        while start < lines.count {
+            out.append(lines[start..<min(start + linesPerChunk, lines.count)].joined(separator: "\n"))
+            start += linesPerChunk
+        }
+        return out
+    }
+
+    @ViewBuilder
+    private func chunksView(_ chunks: [String]) -> some View {
+        if chunks.count == 1 {
+            chunkText(chunks[0])
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(chunks.indices, id: \.self) { index in
+                    chunkText(chunks[index])
+                }
+            }
+        }
+    }
+
+    private func chunkText(_ chunk: String) -> some View {
+        Text(chunk)
+            .font(font)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func toggleButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 2) {
+                Text(title)
+                Image(systemName: systemImage)
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Color.accentColor)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct TodoRow: View {
     let todo: Todo
     let carryLabel: String?

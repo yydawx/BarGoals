@@ -221,10 +221,7 @@ public struct ReportView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 if !message.content.isEmpty {
-                    Text(message.content)
-                        .font(.system(size: 12.5))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ChatText(text: message.content)
                 }
             }
             .padding(.horizontal, 10)

@@ -14,4 +14,14 @@ struct LayoutTests {
                 >= TodoRow.height(for: long, carryLabel: nil, base: LayoutMetrics.todoRowHeight)
         )
     }
+
+    @Test func chatTextSplitsLongMessagesIntoSameContentChunks() {
+        #expect(ChatText.chunks(["a", "b"]) == ["a\nb"])
+        let lines = (1...25).map { "line \($0)" }
+        let chunks = ChatText.chunks(lines)
+        #expect(chunks.count == 3)
+        #expect(chunks[0].components(separatedBy: "\n").count == ChatText.linesPerChunk)
+        #expect(chunks[2].components(separatedBy: "\n").count == 1)
+        #expect(chunks.joined(separator: "\n") == lines.joined(separator: "\n"))
+    }
 }
