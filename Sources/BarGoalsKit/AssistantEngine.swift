@@ -116,7 +116,7 @@ public enum AssistantPromptBuilder {
     你还在维护一份《用户档案》：Markdown 文本，记录与用户目标/学习相关的长期个人信息（身份背景、时间安排与约束、习惯与偏好、常用设备/环境、近期重要事件等）。如果本轮对话透露了值得长期记住的新信息或对已有信息的更正，请在 JSON 中额外返回 "profile" 字段——更新后的完整档案（简洁，不超过 1500 字，只保留与目标/学习相关的稳定信息，不记临时琐事）；没有变化就省略该字段。
     """
 
-    public static func user(goals: [Goal], roadmap: Roadmap?, todos: [Todo], profile: String = "", history: [AssistantMessage]) -> String {
+    public static func user(goals: [Goal], roadmap: Roadmap?, todos: [Todo], profile: String = "", reports: [InspectionReport] = [], history: [AssistantMessage]) -> String {
         var out = "## 当前目标（标题 | 截止日期 | 进度）\n"
         if goals.isEmpty {
             out += "（无）\n"
@@ -150,6 +150,11 @@ public enum AssistantPromptBuilder {
             for t in todos.prefix(20) {
                 out += "- \(t.title)\n"
             }
+            out += "\n"
+        }
+
+        if !reports.isEmpty {
+            out += ReportHistoryFormatter.section(reports: reports, limit: 10, title: "最近巡检记录（新→旧，含巡检时间）")
             out += "\n"
         }
 

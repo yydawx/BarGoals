@@ -219,7 +219,8 @@ public final class InspectionCoordinator: ObservableObject {
                 report: withUser,
                 goals: store.sortedGoals(),
                 roadmap: store.roadmap,
-                history: withUser.chatHistory ?? []
+                history: withUser.chatHistory ?? [],
+                recentReports: reportStore.all()
             )
             let raw = try await DeepSeekClient(config: config).complete(
                 system: ChatPromptBuilder.system,
@@ -476,6 +477,7 @@ public final class InspectionCoordinator: ObservableObject {
                 roadmap: store.roadmap,
                 todos: store.todoGroups().active,
                 profile: userProfile,
+                reports: reportStore.all(),
                 history: assistantMessages
             )
             let raw = try await DeepSeekClient(config: config).complete(

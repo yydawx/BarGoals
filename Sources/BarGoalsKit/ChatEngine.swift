@@ -12,7 +12,8 @@ public enum ChatPromptBuilder {
         report: InspectionReport,
         goals: [Goal],
         roadmap: Roadmap?,
-        history: [ChatMessage]
+        history: [ChatMessage],
+        recentReports: [InspectionReport] = []
     ) -> String {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
@@ -36,6 +37,11 @@ public enum ChatPromptBuilder {
             out += "- 建议把路线图条目「\(s.stageTitle) › \(s.itemTitle)」标记为\(s.suggestedDone ? "已完成" : "未完成")：\(s.reason)\n"
         }
         out += "\n"
+        let otherReports = recentReports.filter { $0.id != report.id }
+        if !otherReports.isEmpty {
+            out += ReportHistoryFormatter.section(reports: otherReports, limit: 9, title: "更早的巡检记录（新→旧，含巡检时间）")
+            out += "\n"
+        }
 
         out += "## 现有目标（标题 | 截止日期 | 当前进度）\n"
         if goals.isEmpty {
@@ -79,6 +85,38 @@ public enum ChatPromptBuilder {
         }
         out += "请针对最后一条用户消息作答；如需修改目标或路线图，把操作放进 actions，否则 actions 为空数组。\n"
         out += AssistantPromptBuilder.actionInstructions
+        return out
+    }
+}
+
+
+public enum ReportHistoryFormatter {
+    private static let df: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    static func compact(_ report: InspectionReport) -> String {
+        var out = "### 巡检 \(df.string(from: report.createdAt)) · 学习量 \(report.grade)\n"
+        out += "- 总结：\(report.summary)\n"
+        if !report.learningComment.isEmpty {
+            out += "- 评语：\(report.learningComment)\n"
+        }
+        out += "- 统计：提交 \(report.metrics.commits) · 活跃 \(report.metrics.activeDays) 天 · +\(report.metrics.additions) −\(report.metrics.deletions) 行 · 文件 \(report.metrics.filesChanged) 个\n"
+        if !report.findings.isEmpty {
+            out += "- 观察：" + report.findings.joined(separator: "；") + "\n"
+        }
+        return out
+    }
+
+    public static func section(reports: [InspectionReport], limit: Int = 10, title: String) -> String {
+        let slice = reports.prefix(max(0, limit))
+        guard !slice.isEmpty else { return "" }
+        var out = "## \(title)\n"
+        for report in slice {
+            out += compact(report) + "\n"
+        }
         return out
     }
 }

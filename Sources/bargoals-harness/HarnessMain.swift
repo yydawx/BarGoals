@@ -165,7 +165,8 @@ struct HarnessMain {
             report: withUser,
             goals: store.sortedGoals(),
             roadmap: store.roadmap,
-            history: withUser.chatHistory ?? []
+            history: withUser.chatHistory ?? [],
+            recentReports: ReportStore().all()
         )
         do {
             let raw = try await DeepSeekClient(config: config).complete(
@@ -223,6 +224,7 @@ struct HarnessMain {
             roadmap: store.roadmap,
             todos: store.todoGroups().active,
             profile: profile,
+            reports: ReportStore().all(),
             history: history
         )
         do {

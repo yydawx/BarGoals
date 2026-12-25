@@ -113,6 +113,59 @@ struct AssistantTests {
         #expect(fromFile?.mime == "image/jpeg")
     }
 
+    @Test func chatPromptIncludesLastTenReportsWithTimes() {
+        var reports: [InspectionReport] = []
+        for i in 0..<12 {
+            reports.append(InspectionReport(
+                createdAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 3600),
+                summary: "巡检摘要S\(i)E",
+                grade: "B",
+                learningComment: "评语-\(i)"
+            ))
+        }
+        let ordered = Array(reports.reversed()) // 新→旧：11 最新
+        let prompt = ChatPromptBuilder.user(
+            report: ordered[0],
+            goals: [],
+            roadmap: nil,
+            history: [],
+            recentReports: ordered
+        )
+        #expect(prompt.contains("巡检摘要S11E"))
+        #expect(prompt.contains("巡检摘要S2E"))
+        #expect(!prompt.contains("巡检摘要S1E"))
+        #expect(!prompt.contains("巡检摘要S0E"))
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        #expect(prompt.contains("巡检 " + df.string(from: ordered[1].createdAt)))
+    }
+
+    @Test func assistantPromptIncludesLastTenReportsWithTimes() {
+        var reports: [InspectionReport] = []
+        for i in 0..<12 {
+            reports.append(InspectionReport(
+                createdAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 3600),
+                summary: "巡检摘要S\(i)E",
+                grade: "A",
+                learningComment: "评语-\(i)"
+            ))
+        }
+        let ordered = Array(reports.reversed())
+        let prompt = AssistantPromptBuilder.user(
+            goals: [],
+            roadmap: nil,
+            todos: [],
+            profile: "",
+            reports: ordered,
+            history: []
+        )
+        #expect(prompt.contains("巡检摘要S11E"))
+        #expect(prompt.contains("巡检摘要S2E"))
+        #expect(!prompt.contains("巡检摘要S1E"))
+        #expect(!prompt.contains("巡检摘要S0E"))
+        #expect(prompt.contains("最近巡检记录"))
+    }
+
     @MainActor
     @Test func storeRoadmapEdits() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bg-ast-\(UUID().uuidString)")
