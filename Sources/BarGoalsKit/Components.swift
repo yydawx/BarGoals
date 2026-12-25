@@ -57,78 +57,101 @@ enum FocusText {
     }
 }
 
-struct ChatText: View {
-    static let linesPerChunk = 12
-    static let collapseThresholdLines = 60
-    static let previewLines = 12
+struct ChatText: NSViewRepresentable {
+    var text: String
+    var font: NSFont = .systemFont(ofSize: 12.5)
 
-    let text: String
-    var font: Font = .system(size: 12.5)
+    final class Coordinator {
+        var text = ""
+        var font = NSFont.systemFont(ofSize: 12.5)
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        let container = NSTextContainer()
 
-    @State private var expanded = false
+        init() {
+            container.lineFragmentPadding = 0
+            container.lineBreakMode = .byWordWrapping
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+        }
 
-    var body: some View {
-        let lines = text.components(separatedBy: "\n")
-        if lines.count > Self.collapseThresholdLines {
-            if expanded {
-                VStack(alignment: .leading, spacing: 4) {
-                    toggleButton("收起全文", systemImage: "chevron.up") { expanded = false }
-                    chunksView(Self.chunks(lines))
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    chunksView(Self.chunks(Array(lines.prefix(Self.previewLines))))
-                    toggleButton("展开全文（共 \(lines.count) 行）", systemImage: "chevron.down") { expanded = true }
-                }
+        func layoutAtWidth(_ width: CGFloat, text: String, font: NSFont) -> CGSize {
+            if self.text != text || self.font != font {
+                storage.setAttributedString(Self.makeAttributedString(text: text, font: font))
+                self.text = text
+                self.font = font
             }
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            layout.ensureLayout(for: container)
+            return layout.usedRect(for: container).size
+        }
+
+        static func makeAttributedString(text: String, font: NSFont) -> NSAttributedString {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byWordWrapping
+            paragraph.alignment = .left
+            return NSAttributedString(string: text, attributes: [
+                .font: font,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: paragraph,
+            ])
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSTextView {
+        let view = NSTextView(frame: .zero)
+        view.isEditable = false
+        view.isSelectable = true
+        view.isRichText = false
+        view.drawsBackground = false
+        view.usesFontPanel = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticDataDetectionEnabled = false
+        view.isContinuousSpellCheckingEnabled = false
+        view.textContainerInset = .zero
+        view.autoresizingMask = []
+        if let container = view.textContainer {
+            container.lineFragmentPadding = 0
+            container.lineBreakMode = .byWordWrapping
+            container.widthTracksTextView = true
+            container.containerSize = NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude)
+        }
+        view.minSize = NSSize(width: 0, height: 0)
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        applyText(to: view)
+        return view
+    }
+
+    func updateNSView(_ view: NSTextView, context: Context) {
+        applyText(to: view)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        let fallback = nsView.frame.width > 0 ? nsView.frame.width : 300
+        let proposedWidth = proposal.width ?? fallback
+        guard proposedWidth.isFinite, proposedWidth > 1 else { return nil }
+        let coord = context.coordinator
+        let used = coord.layoutAtWidth(proposedWidth, text: text, font: font)
+        let width = min(proposedWidth, ceil(used.width))
+        let height: CGFloat
+        if width < proposedWidth - 1 {
+            height = ceil(coord.layoutAtWidth(width, text: text, font: font).height)
         } else {
-            chunksView(Self.chunks(lines))
+            height = ceil(used.height)
         }
+        return CGSize(width: width, height: height)
     }
 
-    static func chunks(_ lines: [String]) -> [String] {
-        guard lines.count > linesPerChunk else { return [lines.joined(separator: "\n")] }
-        var out: [String] = []
-        var start = 0
-        while start < lines.count {
-            out.append(lines[start..<min(start + linesPerChunk, lines.count)].joined(separator: "\n"))
-            start += linesPerChunk
+    private func applyText(to view: NSTextView) {
+        if view.textStorage?.string != text || view.font != font {
+            view.textStorage?.setAttributedString(
+                Coordinator.makeAttributedString(text: text, font: font)
+            )
+            view.font = font
+            view.textColor = .labelColor
         }
-        return out
-    }
-
-    @ViewBuilder
-    private func chunksView(_ chunks: [String]) -> some View {
-        if chunks.count == 1 {
-            chunkText(chunks[0])
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(chunks.indices, id: \.self) { index in
-                    chunkText(chunks[index])
-                }
-            }
-        }
-    }
-
-    private func chunkText(_ chunk: String) -> some View {
-        Text(chunk)
-            .font(font)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func toggleButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 2) {
-                Text(title)
-                Image(systemName: systemImage)
-                    .font(.system(size: 8, weight: .semibold))
-            }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Color.accentColor)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
