@@ -60,6 +60,7 @@ public struct ContentView: View {
     @State private var showProfileEditor = false
     @State private var profileDraft = ""
     @State private var pasteMonitor: Any?
+    @State private var popoverPin = PopoverPinController()
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
     @AppStorage(FocusFloatPanelSetting.key) private var showFocusFloatPanel = false
 
@@ -104,6 +105,12 @@ public struct ContentView: View {
                 .frame(height: LayoutMetrics.footerHeight)
         }
         .frame(width: LayoutMetrics.width)
+        .background(PopoverWindowProbe { window in
+            popoverPin.attach(to: window)
+        })
+        .onDisappear {
+            popoverPin.reset()
+        }
         .task {
             try? await Task.sleep(for: .milliseconds(120))
             if selectedTab == .todos { todoFieldFocused = true }
