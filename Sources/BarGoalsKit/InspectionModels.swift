@@ -254,30 +254,76 @@ public final class ReportStore {
         dir.appendingPathComponent("\(id.uuidString).json")
     }
 
+    private struct ReportHeader: Decodable {
+        var id: UUID
+        var createdAt: Date
+    }
+
+    private func jsonFiles() -> [URL] {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return urls.filter { $0.pathExtension == "json" }
+    }
+
     public func save(_ report: InspectionReport) throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let data = try Self.encoder.encode(report)
         try data.write(to: fileURL(for: report.id), options: .atomic)
     }
 
+    /// 锁内按 ID 读取磁盘最新报告并合并修改，避免对话并发时基于旧快照整份覆盖。
+    @discardableResult
+    public func update(id: UUID, _ mutate: (inout InspectionReport) -> Void) throws -> InspectionReport? {
+        let url = fileURL(for: id)
+        return try CrossProcessLock.withLock(for: url) {
+            guard let data = try? Data(contentsOf: url),
+                  var report = try? Self.decoder.decode(InspectionReport.self, from: data) else { return nil }
+            mutate(&report)
+            try save(report)
+            return report
+        }
+    }
+
     public func all() -> [InspectionReport] {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        return urls
-            .filter { $0.pathExtension == "json" }
-            .compactMap { url in
+        jsonFiles()
+            .compactMap { url -> InspectionReport? in
                 guard let data = try? Data(contentsOf: url) else { return nil }
-                return try? Self.decoder.decode(InspectionReport.self, from: data)
+                if let report = try? Self.decoder.decode(InspectionReport.self, from: data) {
+                    return report
+                }
+                NSLog("BarGoals: 跳过无法解码的报告 \(url.lastPathComponent)")
+                return nil
             }
             .sorted { $0.createdAt > $1.createdAt }
     }
 
     public func latest() -> InspectionReport? {
-        all().first
+        // 先只解码轻量头字段排序，避免为了取最新一份把全部历史报告的完整对话都解码一遍
+        let candidates: [(url: URL, createdAt: Date)] = jsonFiles().compactMap { url in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            if let header = try? Self.decoder.decode(ReportHeader.self, from: data) {
+                return (url, header.createdAt)
+            }
+            let mtime = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            return (url, mtime ?? .distantPast)
+        }
+        guard let newestURL = candidates.max(by: { $0.createdAt < $1.createdAt })?.url,
+              let data = try? Data(contentsOf: newestURL),
+              let report = try? Self.decoder.decode(InspectionReport.self, from: data) else { return nil }
+        return report
     }
 
     public func prune(keep: Int = 20) {
-        for report in all().dropFirst(keep) {
-            try? FileManager.default.removeItem(at: fileURL(for: report.id))
+        let candidates: [(url: URL, date: Date)] = jsonFiles().map { url in
+            if let data = try? Data(contentsOf: url),
+               let header = try? Self.decoder.decode(ReportHeader.self, from: data) {
+                return (url, header.createdAt)
+            }
+            let mtime = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            return (url, mtime ?? .distantPast)
+        }
+        let ordered = candidates.sorted { $0.date > $1.date }
+        for item in ordered.dropFirst(max(0, keep)) {
+            try? FileManager.default.removeItem(at: item.url)
         }
     }
 }

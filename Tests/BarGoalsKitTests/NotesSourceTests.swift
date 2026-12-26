@@ -182,7 +182,7 @@ struct InspectorEngineTests {
         #expect(outcome.newState.lastCheckedSHA == "head1")
         #expect(llm.lastUser.contains("本周学习了 QEMU 启动流程"))
 
-        // 第二次：checkpoint 相同 → 跳过评测
+        // 第二次：since 非 nil 且 delta 为空 → 跳过评测且不产出占位报告
         let skipped = try await engine.inspect(
             goals: [goal],
             roadmap: nil,
@@ -191,7 +191,7 @@ struct InspectorEngineTests {
             llm: llm
         )
         #expect(skipped.skippedNoChanges)
-        #expect(skipped.report?.grade == "—")
+        #expect(skipped.report == nil)
         #expect(skipped.newState.lastCheckedSHA == "head1")
 
         // dry-run：不调 LLM、不移动 checkpoint

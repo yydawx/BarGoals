@@ -61,6 +61,7 @@ public struct ContentView: View {
     @State private var profileDraft = ""
     @State private var pasteMonitor: Any?
     @State private var popoverPin = PopoverPinController()
+    @State private var popoverWindowBox = WeakWindowBox()
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
     @AppStorage(FocusFloatPanelSetting.key) private var showFocusFloatPanel = false
 
@@ -106,8 +107,13 @@ public struct ContentView: View {
         }
         .frame(width: LayoutMetrics.width)
         .background(PopoverWindowProbe { window in
+            popoverWindowBox.window = window
             popoverPin.attach(to: window)
         })
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard let win = note.object as? NSWindow, win === popoverWindowBox.window else { return }
+            coordinator.syncExternalChanges()
+        }
         .onDisappear {
             popoverPin.reset()
         }
@@ -1668,6 +1674,12 @@ public struct ContentView: View {
             Text("BarGoals")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
+            if let saveError = store.lastSaveError, !saveError.isEmpty {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .help(saveError)
+            }
             Spacer()
             SettingsLink {
                 Image(systemName: "gearshape")

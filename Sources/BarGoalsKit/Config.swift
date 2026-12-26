@@ -49,35 +49,68 @@ public struct AppConfig: Codable, Equatable {
         branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? d.branch
         notesPath = try c.decodeIfPresent(String.self, forKey: .notesPath) ?? d.notesPath
         githubToken = try c.decodeIfPresent(String.self, forKey: .githubToken) ?? d.githubToken
-        inspectHour = try c.decodeIfPresent(Int.self, forKey: .inspectHour) ?? d.inspectHour
-        inspectMinute = try c.decodeIfPresent(Int.self, forKey: .inspectMinute) ?? d.inspectMinute
+        inspectHour = Self.flexibleInt(c, .inspectHour, fallback: d.inspectHour)
+        inspectMinute = Self.flexibleInt(c, .inspectMinute, fallback: d.inspectMinute)
         llmBaseURL = try c.decodeIfPresent(String.self, forKey: .llmBaseURL) ?? d.llmBaseURL
         llmModel = try c.decodeIfPresent(String.self, forKey: .llmModel) ?? d.llmModel
         llmAPIKey = try c.decodeIfPresent(String.self, forKey: .llmAPIKey) ?? d.llmAPIKey
-        maxFileExcerpts = try c.decodeIfPresent(Int.self, forKey: .maxFileExcerpts) ?? d.maxFileExcerpts
-        excerptLines = try c.decodeIfPresent(Int.self, forKey: .excerptLines) ?? d.excerptLines
-        lookbackDays = try c.decodeIfPresent(Int.self, forKey: .lookbackDays) ?? d.lookbackDays
+        maxFileExcerpts = Self.flexibleInt(c, .maxFileExcerpts, fallback: d.maxFileExcerpts)
+        excerptLines = Self.flexibleInt(c, .excerptLines, fallback: d.excerptLines)
+        lookbackDays = Self.flexibleInt(c, .lookbackDays, fallback: d.lookbackDays)
+    }
+
+    private static func flexibleInt(
+        _ c: KeyedDecodingContainer<CodingKeys>,
+        _ key: CodingKeys,
+        fallback: Int
+    ) -> Int {
+        if let v = try? c.decodeIfPresent(Int.self, forKey: key) { return v }
+        if let d = try? c.decodeIfPresent(Double.self, forKey: key), d.isFinite,
+           d >= Double(Int.min), d <= Double(Int.max) {
+            return Int(d)
+        }
+        if let s = try? c.decodeIfPresent(String.self, forKey: key),
+           let v = Int(s.trimmingCharacters(in: .whitespaces)) {
+            return v
+        }
+        return fallback
     }
 }
 
 public enum ConfigStore {
     public static func load(from url: URL = AppPaths.configFile) -> AppConfig {
-        guard let data = try? Data(contentsOf: url),
-              let config = try? JSONDecoder().decode(AppConfig.self, from: data) else {
-            return AppConfig()
-        }
+        (try? loadChecked(from: url)) ?? AppConfig()
+    }
+
+    /// 仅文件不存在时返回默认配置；文件存在但读取/解析失败时抛错，绝不伪装成全空配置清空密钥。
+    public static func loadChecked(from url: URL = AppPaths.configFile) throws -> AppConfig {
+        guard FileManager.default.fileExists(atPath: url.path) else { return AppConfig() }
+        let data = try Data(contentsOf: url)
+        let config = try JSONDecoder().decode(AppConfig.self, from: data)
+        ensurePrivatePermissions(url)
         return config
     }
 
     public static func save(_ config: AppConfig, to url: URL = AppPaths.configFile) throws {
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(config).write(to: url, options: .atomic)
-        // 配置里有 API key / GitHub token
+        let data = try encoder.encode(config)
+        // 先在临时文件上设好 0600 再 rename 原子替换，消除 0644 暴露窗口与 chmod 失败静默
+        let tmp = dir.appendingPathComponent(".config-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try data.write(to: tmp)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp.path)
+        guard rename(tmp.path, url.path) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+    }
+
+    private static func ensurePrivatePermissions(_ url: URL) {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let posix = attrs[.posixPermissions] as? NSNumber,
+              posix.intValue & 0o077 != 0 else { return }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
@@ -86,11 +119,21 @@ public struct RuntimeState: Codable, Equatable {
     public var lastCheckedSHA: String?
     public var lastInspectionAt: Date?
     public var lastImportAt: Date?
+    public var lastInspectionAttemptAt: Date?
+    public var inspectionFailureCount: Int?
 
-    public init(lastCheckedSHA: String? = nil, lastInspectionAt: Date? = nil, lastImportAt: Date? = nil) {
+    public init(
+        lastCheckedSHA: String? = nil,
+        lastInspectionAt: Date? = nil,
+        lastImportAt: Date? = nil,
+        lastInspectionAttemptAt: Date? = nil,
+        inspectionFailureCount: Int? = nil
+    ) {
         self.lastCheckedSHA = lastCheckedSHA
         self.lastInspectionAt = lastInspectionAt
         self.lastImportAt = lastImportAt
+        self.lastInspectionAttemptAt = lastInspectionAttemptAt
+        self.inspectionFailureCount = inspectionFailureCount
     }
 }
 
@@ -115,15 +158,27 @@ public enum StateStore {
         return state
     }
 
-    public static func save(_ state: RuntimeState, to url: URL = AppPaths.stateFile) {
-        do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try encoder.encode(state).write(to: url, options: .atomic)
-        } catch {
-            NSLog("BarGoals: StateStore 保存失败：\(error)")
+    public static func save(_ state: RuntimeState, to url: URL = AppPaths.stateFile) throws {
+        try CrossProcessLock.withLock(for: url) {
+            try writeLocked(state, to: url)
         }
+    }
+
+    /// 锁内基于磁盘最新 state 做字段级合并写回，避免只改一个字段的进程覆盖其他字段。
+    public static func update(to url: URL = AppPaths.stateFile, _ mutate: (inout RuntimeState) -> Void) throws -> RuntimeState {
+        try CrossProcessLock.withLock(for: url) {
+            var current = load(from: url)
+            mutate(&current)
+            try writeLocked(current, to: url)
+            return current
+        }
+    }
+
+    private static func writeLocked(_ state: RuntimeState, to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try encoder.encode(state).write(to: url, options: .atomic)
     }
 }

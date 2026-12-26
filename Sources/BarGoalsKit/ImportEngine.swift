@@ -152,15 +152,20 @@ public struct ImportPlan: Equatable {
 
 public enum ImportMerger {
     public static func parseDeadline(_ s: String?, calendar: Calendar = .current) -> Date? {
-        guard var str = s?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty else { return nil }
-        if str.lowercased() == "null" { return nil }
-        if str.count > 10 { str = String(str.prefix(10)) }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = calendar.timeZone
-        f.dateFormat = "yyyy-MM-dd"
-        guard let d = f.date(from: str) else { return nil }
-        return calendar.startOfDay(for: d)
+        guard let raw = s?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if raw.lowercased() == "null" { return nil }
+        for format in ["yyyy-MM-dd", "yyyy/MM/dd"] {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.calendar = Calendar(identifier: .gregorian)
+            f.timeZone = calendar.timeZone
+            f.dateFormat = format
+            f.isLenient = false
+            if let d = f.date(from: raw) {
+                return calendar.startOfDay(for: d)
+            }
+        }
+        return nil
     }
 
     private static func cleanNote(_ note: String?) -> String? {
@@ -253,7 +258,11 @@ public enum ImportMerger {
             }
         }
 
-        // Summary
+        plan.summaryLines = summaryLines(for: plan, roadmapBefore: roadmap)
+        return plan
+    }
+
+    static func summaryLines(for plan: ImportPlan, roadmapBefore: Roadmap?) -> [String] {
         var lines: [String] = []
         if !plan.goalAdds.isEmpty {
             lines.append("新增目标：\(plan.goalAdds.map(\.title).joined(separator: "、"))")
@@ -263,7 +272,7 @@ public enum ImportMerger {
             lines.append("更新目标截止日期：\(parts.joined(separator: "；"))")
         }
         if let t = plan.roadmapTitleChange {
-            lines.append(roadmap == nil ? "创建路线图：\(t)" : "路线图改名为：\(t)")
+            lines.append(roadmapBefore == nil ? "创建路线图：\(t)" : "路线图改名为：\(t)")
         }
         if !plan.stageAdds.isEmpty {
             lines.append("新增阶段：\(plan.stageAdds.map { "「\($0.title)」（\($0.items.count) 条）" }.joined(separator: "、"))")
@@ -278,7 +287,6 @@ public enum ImportMerger {
             lines.append("更新条目备注：\(plan.itemNoteUpdates.map(\.itemTitle).joined(separator: "、"))")
         }
         if lines.isEmpty { lines.append("没有需要导入的变化") }
-        plan.summaryLines = lines
-        return plan
+        return lines
     }
 }

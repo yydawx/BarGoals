@@ -502,22 +502,10 @@ public struct InspectorEngine {
         )
 
         if delta.isEmpty {
-            let metrics = InspectionMetrics(windowEnd: now, firstRun: delta.firstRun)
-            let isFirstRun = state.lastInspectionAt == nil
-            let report = InspectionReport(
-                createdAt: now,
-                summary: isFirstRun ? "回看窗口内没有发现可巡检的笔记。" : "自上次巡检以来没有新的笔记变更。",
-                grade: "—",
-                learningComment: isFirstRun
-                    ? "回看窗口内没有找到新近修改的笔记，可以检查资料位置或先写点东西。"
-                    : "本周期没有检测到新的笔记变更，如果有学习但没记笔记，可以考虑补记。",
-                findings: [],
-                metrics: metrics
-            )
             var newState = state
             newState.lastInspectionAt = now
             return InspectionOutcome(
-                report: dryRun ? nil : report,
+                report: nil,
                 newState: newState,
                 systemPrompt: "",
                 userPrompt: "",
@@ -621,5 +609,33 @@ public enum InspectionScheduler {
         guard now >= todayScheduled else { return false }
         guard let last = lastInspectionAt else { return true }
         return last < todayScheduled
+    }
+
+    /// 在 isDue 基础上叠加失败退避：失败后按 5 / 15 / 60 分钟重试，同一排班时段最多重试 3 次，避免每 30s 打满重试。
+    public static func isAutoDue(
+        now: Date,
+        lastInspectionAt: Date?,
+        lastInspectionAttemptAt: Date?,
+        inspectionFailureCount: Int?,
+        hour: Int,
+        minute: Int,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard isDue(now: now, lastInspectionAt: lastInspectionAt, hour: hour, minute: minute, calendar: calendar) else {
+            return false
+        }
+        let failures = inspectionFailureCount ?? 0
+        guard failures > 0, let lastAttempt = lastInspectionAttemptAt else { return true }
+        let todayScheduled = calendar.date(
+            bySettingHour: min(max(hour, 0), 23),
+            minute: min(max(minute, 0), 59),
+            second: 0,
+            of: now
+        ) ?? now
+        guard failures <= 3 else {
+            return lastAttempt < todayScheduled
+        }
+        let delays: [TimeInterval] = [300, 900, 3600]
+        return now >= lastAttempt.addingTimeInterval(delays[failures - 1])
     }
 }

@@ -2,6 +2,25 @@ import Foundation
 
 public protocol LLMCompleting {
     func complete(system: String, user: String, jsonMode: Bool) async throws -> String
+    func complete(
+        system: String,
+        user: String,
+        imageData: Data?,
+        imageMime: String,
+        jsonMode: Bool
+    ) async throws -> String
+}
+
+public extension LLMCompleting {
+    func complete(
+        system: String,
+        user: String,
+        imageData: Data?,
+        imageMime: String,
+        jsonMode: Bool
+    ) async throws -> String {
+        try await complete(system: system, user: user, jsonMode: jsonMode)
+    }
 }
 
 public enum LLMError: LocalizedError {

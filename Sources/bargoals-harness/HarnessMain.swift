@@ -61,14 +61,28 @@ struct HarnessMain {
                 dryRun: dryRun
             )
             if dryRun {
-                if outcome.skippedNoChanges { print("（自上次巡检以来没有新提交）") }
+                if outcome.skippedNoChanges { print("（自上次巡检以来没有新的笔记变更）") }
                 print("=== SYSTEM ===\n\(outcome.systemPrompt)\n\n=== USER ===\n\(outcome.userPrompt)")
                 return
             }
-            StateStore.save(outcome.newState)
+            if outcome.skippedNoChanges {
+                _ = try StateStore.update { s in
+                    s.lastInspectionAt = outcome.newState.lastInspectionAt
+                    s.lastInspectionAttemptAt = nil
+                    s.inspectionFailureCount = nil
+                }
+                print("无新笔记变更，已跳过 LLM 评测（保留上一份报告）")
+                return
+            }
             if let report = outcome.report {
                 let reportStore = ReportStore()
-                try? reportStore.save(report)
+                try reportStore.save(report)
+                _ = try StateStore.update { s in
+                    s.lastCheckedSHA = outcome.newState.lastCheckedSHA
+                    s.lastInspectionAt = outcome.newState.lastInspectionAt
+                    s.lastInspectionAttemptAt = nil
+                    s.inspectionFailureCount = nil
+                }
                 reportStore.prune()
                 print("""
                 巡检完成 ✓
@@ -77,8 +91,6 @@ struct HarnessMain {
                 统计：提交 \(report.metrics.commits) · 活跃 \(report.metrics.activeDays) 天 · +\(report.metrics.additions) −\(report.metrics.deletions) 行 · 文件 \(report.metrics.filesChanged)
                 建议：目标 \(report.goalSuggestions.count) 条，路线图 \(report.roadmapSuggestions.count) 条
                 """)
-            } else if outcome.skippedNoChanges {
-                print("无新提交，已跳过 LLM 评测")
             }
         } catch {
             print("失败：\(error.localizedDescription)")
@@ -130,10 +142,16 @@ struct HarnessMain {
             let plan = ImportMerger.makePlan(spec: spec, goals: store.sortedGoals(), roadmap: store.roadmap)
             print("导入预览：")
             for line in plan.summaryLines { print("  · \(line)") }
-            if apply && plan.hasChanges {
-                store.applyImportPlan(plan)
-                print("已应用 ✓")
-            } else if !apply {
+            if apply {
+                // LLM 等待期间数据可能已变化：在锁内基于磁盘最新状态重新合并，避免旧快照覆盖与重复新增
+                var appliedLines: [String] = []
+                Store.updateOnDisk { latestStore in
+                    let freshPlan = ImportMerger.makePlan(spec: spec, goals: latestStore.sortedGoals(), roadmap: latestStore.roadmap)
+                    appliedLines = latestStore.applyImportPlan(freshPlan)
+                }
+                print("应用结果：")
+                for line in appliedLines { print("  · \(line)") }
+            } else {
                 print("（预览模式；加 --apply 写入）")
             }
         } catch {
@@ -175,11 +193,15 @@ struct HarnessMain {
                 jsonMode: true
             )
             let parsed = try AssistantParser.parse(raw)
-            var after = withUser
-            after.chatHistory = (after.chatHistory ?? []) + [
-                ChatMessage(role: "assistant", content: parsed.reply, actions: parsed.actions.isEmpty ? nil : parsed.actions),
-            ]
-            try? ReportStore().save(after)
+            let appendedUser = ChatMessage(role: "user", content: text)
+            let appendedAssistant = ChatMessage(
+                role: "assistant",
+                content: parsed.reply,
+                actions: parsed.actions.isEmpty ? nil : parsed.actions
+            )
+            try ReportStore().update(id: report.id) { r in
+                r.chatHistory = (r.chatHistory ?? []) + [appendedUser, appendedAssistant]
+            }
             print(parsed.reply)
             for action in parsed.actions {
                 print("  · action \(action.kind): \(action.summaryText)")
@@ -298,20 +320,31 @@ struct HarnessMain {
                     }
                 }
                 let keys = Array(map.keys)
-                var ok = 0
+                var resolvedNotes: [UUID: String] = [:]
                 for item in targets {
                     var note = map[item.title]
                     if note == nil, let idx = TitleMatch.index(of: item.title, in: keys) {
                         note = map[keys[idx]]
                     }
                     if let n = note?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty {
-                        store.setRoadmapItemNote(id: item.id, note: n)
-                        ok += 1
-                        updated += 1
-                    } else {
-                        failed += 1
+                        resolvedNotes[item.id] = n
                     }
                 }
+                // 每阶段基于磁盘最新状态合并一次写盘，不覆盖等待期间 GUI 里手动写好的备注
+                var ok = 0
+                Store.updateOnDisk { latestStore in
+                    let currentItems = (latestStore.roadmap?.stages ?? []).flatMap(\.items)
+                    for item in targets {
+                        guard let current = currentItems.first(where: { $0.id == item.id }),
+                              let note = resolvedNotes[item.id] else { continue }
+                        let existing = (current.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard force || existing.isEmpty else { continue }
+                        latestStore.setRoadmapItemNote(id: item.id, note: note)
+                        ok += 1
+                    }
+                }
+                updated += ok
+                failed += targets.count - ok
                 print("阶段「\(stage.title)」: \(ok)/\(targets.count) 条已写入")
             } catch {
                 failed += targets.count

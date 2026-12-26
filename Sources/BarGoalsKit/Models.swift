@@ -136,12 +136,15 @@ public enum TodoStats {
 
     public static func last7DoneCounts(todos: [Todo], now: Date = Date(), calendar: Calendar = .current) -> [Int] {
         let today = calendar.startOfDay(for: now)
-        return (0..<7).reversed().map { offset in
-            let day = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
-            return todos.filter { todo in
-                guard let done = todo.completedAt else { return false }
-                return calendar.isDate(done, inSameDayAs: day)
-            }.count
+        var counts = [Int](repeating: 0, count: 7)
+        for todo in todos where todo.isDone {
+            guard let done = todo.completedAt else { continue }
+            let day = calendar.startOfDay(for: done)
+            let daysAgo = calendar.dateComponents([.day], from: day, to: today).day ?? -1
+            if (0..<7).contains(daysAgo) {
+                counts[6 - daysAgo] += 1
+            }
         }
+        return counts
     }
 }

@@ -33,22 +33,40 @@ public final class InspectionCoordinator: ObservableObject {
 
     private var timer: Timer?
     private let chatFileURL: URL
+    let configFileURL: URL
+    let stateFileURL: URL
+    let profileFileURL: URL
+    let imagesDirURL: URL
+    let promptOverrideURL: URL
+    let llmFactory: (AppConfig) -> any LLMCompleting
 
     public init(
         store: Store,
         reportStore: ReportStore = ReportStore(),
         config: AppConfig = ConfigStore.load(),
         state: RuntimeState = StateStore.load(),
-        chatFileURL: URL = AppPaths.assistantChatFile
+        chatFileURL: URL = AppPaths.assistantChatFile,
+        configFileURL: URL = AppPaths.configFile,
+        stateFileURL: URL = AppPaths.stateFile,
+        profileFileURL: URL = AppPaths.profileFile,
+        imagesDirURL: URL = AppPaths.imagesDir,
+        promptOverrideURL: URL = AppPaths.promptFile,
+        llmFactory: @escaping (AppConfig) -> any LLMCompleting = { DeepSeekClient(config: $0) }
     ) {
         self.store = store
         self.reportStore = reportStore
         self.config = config
         self.state = state
         self.chatFileURL = chatFileURL
+        self.configFileURL = configFileURL
+        self.stateFileURL = stateFileURL
+        self.profileFileURL = profileFileURL
+        self.imagesDirURL = imagesDirURL
+        self.promptOverrideURL = promptOverrideURL
+        self.llmFactory = llmFactory
         self.latestReport = reportStore.latest()
         self.assistantMessages = Self.loadAssistantMessages(from: chatFileURL)
-        self.userProfile = (try? String(contentsOf: AppPaths.profileFile, encoding: .utf8)) ?? ""
+        self.userProfile = (try? String(contentsOf: profileFileURL, encoding: .utf8)) ?? ""
     }
 
     // MARK: - Scheduling
@@ -64,13 +82,20 @@ public final class InspectionCoordinator: ObservableObject {
         timer = t
     }
 
+    deinit {
+        timer?.invalidate()
+    }
+
     public func checkSchedule() async {
         guard !isInspecting else { return }
+        syncExternalChanges()
         reloadConfigFromDiskIfChanged()
         guard config.isInspectionConfigured else { return }
-        if InspectionScheduler.isDue(
+        if InspectionScheduler.isAutoDue(
             now: Date(),
             lastInspectionAt: state.lastInspectionAt,
+            lastInspectionAttemptAt: state.lastInspectionAttemptAt,
+            inspectionFailureCount: state.inspectionFailureCount,
             hour: config.inspectHour,
             minute: config.inspectMinute
         ) {
@@ -78,12 +103,34 @@ public final class InspectionCoordinator: ObservableObject {
         }
     }
 
-    /// 用户可能直接手改了 config.json，定时检查时同步一下。
-    public func reloadConfigFromDiskIfChanged() {
-        let disk = ConfigStore.load()
-        if disk != config {
-            config = disk
+    /// 同步外部进程（如 CLI）对 data.json / state.json / 报告目录的写入。
+    public func syncExternalChanges() {
+        store.reloadFromDiskIfChanged()
+        let diskState = StateStore.load(from: stateFileURL)
+        if diskState != state {
+            state = diskState
         }
+        if !isChatting, let diskLatest = reportStore.latest(), diskLatest != latestReport {
+            latestReport = diskLatest
+        }
+    }
+
+    /// 用户可能直接手改了 config.json，定时检查时同步一下；文件被删或解析失败都保留当前有效配置。
+    public func reloadConfigFromDiskIfChanged() {
+        guard FileManager.default.fileExists(atPath: configFileURL.path) else { return }
+        do {
+            let disk = try ConfigStore.loadChecked(from: configFileURL)
+            if disk != config {
+                config = disk
+            }
+        } catch {
+            let message = "config.json 解析失败，已保留当前配置（请检查 JSON 格式）"
+            if lastError != message { lastError = message }
+        }
+    }
+
+    public func loadConfigDraft() -> AppConfig {
+        (try? ConfigStore.loadChecked(from: configFileURL)) ?? config
     }
 
     // MARK: - Inspection
@@ -99,24 +146,51 @@ public final class InspectionCoordinator: ObservableObject {
         lastError = nil
         defer { isInspecting = false }
         do {
-            let engine = InspectorEngine(config: config)
-            let profile = (try? String(contentsOf: AppPaths.profileFile, encoding: .utf8)) ?? userProfile
+            let engine = InspectorEngine(config: config, promptOverrideURL: promptOverrideURL)
+            let profile = (try? String(contentsOf: profileFileURL, encoding: .utf8)) ?? userProfile
             let outcome = try await engine.inspect(
                 goals: store.sortedGoals(),
                 roadmap: store.roadmap,
                 todos: store.todos,
                 profile: profile,
                 state: state,
-                llm: nil
+                llm: llmFactory(config)
             )
-            state = outcome.newState
-            StateStore.save(state)
+            if outcome.skippedNoChanges {
+                // 无变更：只推进检查时间并清零失败退避，不生成空报告、不覆盖 latestReport、不触发 prune
+                state = try StateStore.update(to: stateFileURL) { s in
+                    s.lastInspectionAt = outcome.newState.lastInspectionAt
+                    s.lastInspectionAttemptAt = nil
+                    s.inspectionFailureCount = nil
+                }
+                return
+            }
             if let report = outcome.report {
-                try? reportStore.save(report)
+                // 先成功落盘报告，再推进检查点；任一步失败都保留旧水位便于下次重试
+                try reportStore.save(report)
+                let merged = try StateStore.update(to: stateFileURL) { s in
+                    s.lastCheckedSHA = outcome.newState.lastCheckedSHA
+                    s.lastInspectionAt = outcome.newState.lastInspectionAt
+                    s.lastInspectionAttemptAt = nil
+                    s.inspectionFailureCount = nil
+                }
                 reportStore.prune()
+                state = merged
                 latestReport = report
             }
         } catch {
+            let attemptAt = Date()
+            if let merged = try? StateStore.update(to: stateFileURL, { s in
+                s.lastInspectionAttemptAt = attemptAt
+                let prev = s.inspectionFailureCount ?? 0
+                if case LLMError.http(let code, _) = error, [400, 401, 402].contains(code) {
+                    s.inspectionFailureCount = max(prev, 4)
+                } else {
+                    s.inspectionFailureCount = prev + 1
+                }
+            }) {
+                state = merged
+            }
             lastError = Self.describe(error)
         }
     }
@@ -125,13 +199,19 @@ public final class InspectionCoordinator: ObservableObject {
 
     public func applyGoalSuggestion(_ suggestion: GoalSuggestion, in report: InspectionReport) {
         guard let goalID = suggestion.goalID else { return }
-        store.setGoalProgress(id: goalID, progress: suggestion.suggestedProgress)
+        guard store.setGoalProgress(id: goalID, progress: suggestion.suggestedProgress) else {
+            chatError = "无法应用：对应目标已不存在"
+            return
+        }
         updateReport(id: report.id) { $0.markApplied(suggestion.id) }
     }
 
     public func applyRoadmapSuggestion(_ suggestion: RoadmapSuggestion, in report: InspectionReport) {
         guard let itemID = suggestion.itemID else { return }
-        store.setRoadmapItemDone(id: itemID, done: suggestion.suggestedDone)
+        guard store.setRoadmapItemDone(id: itemID, done: suggestion.suggestedDone) else {
+            chatError = "无法应用：对应路线图条目已不存在"
+            return
+        }
         updateReport(id: report.id) { $0.markApplied(suggestion.id) }
     }
 
@@ -202,8 +282,8 @@ public final class InspectionCoordinator: ObservableObject {
         }
         let name = "\(UUID().uuidString).\(ext)"
         do {
-            try FileManager.default.createDirectory(at: AppPaths.imagesDir, withIntermediateDirectories: true)
-            try data.write(to: AppPaths.imagesDir.appendingPathComponent(name), options: .atomic)
+            try FileManager.default.createDirectory(at: imagesDirURL, withIntermediateDirectories: true)
+            try data.write(to: imagesDirURL.appendingPathComponent(name), options: .atomic)
             return name
         } catch {
             return nil
@@ -287,18 +367,21 @@ public final class InspectionCoordinator: ObservableObject {
 
     // MARK: - Config
 
-    public func saveConfig(_ new: AppConfig) {
+    public func saveConfig(_ new: AppConfig) throws {
+        try ConfigStore.save(new, to: configFileURL)
         config = new
-        do {
-            try ConfigStore.save(new)
-        } catch {
-            lastError = "保存配置失败：\(error.localizedDescription)"
+        lastError = nil
+        if let updated = try? StateStore.update(to: stateFileURL, { s in
+            s.inspectionFailureCount = nil
+            s.lastInspectionAttemptAt = nil
+        }) {
+            state = updated
         }
     }
 
     public func testLLM(draft: AppConfig) async -> String {
         do {
-            let client = DeepSeekClient(config: draft)
+            let client = llmFactory(draft)
             let reply = try await client.complete(system: "", user: "请只回复 pong", jsonMode: false)
             return "✓ 连接成功：\(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(30))"
         } catch {
@@ -364,9 +447,14 @@ public final class InspectionCoordinator: ObservableObject {
         guard let plan = importPlan else { return }
         let lines = store.applyImportPlan(plan)
         importPlan = nil
-        importMessage = "已导入：\n" + lines.joined(separator: "\n")
-        state.lastImportAt = Date()
-        StateStore.save(state)
+        importMessage = lines.count == 1 && lines[0] == "没有需要导入的变化"
+            ? lines[0]
+            : "已导入：\n" + lines.joined(separator: "\n")
+        do {
+            state = try StateStore.update(to: stateFileURL) { $0.lastImportAt = Date() }
+        } catch {
+            lastError = "导入状态保存失败：\(error.localizedDescription)"
+        }
     }
 
     public func cancelImport() {
@@ -580,11 +668,12 @@ public final class InspectionCoordinator: ObservableObject {
     private func saveUserProfileFile(_ text: String) {
         do {
             try FileManager.default.createDirectory(
-                at: AppPaths.profileFile.deletingLastPathComponent(),
+                at: profileFileURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try text.write(to: AppPaths.profileFile, atomically: true, encoding: .utf8)
+            try text.write(to: profileFileURL, atomically: true, encoding: .utf8)
         } catch {
+            lastError = "用户档案保存失败：\(error.localizedDescription)"
             NSLog("BarGoals: 保存用户档案失败：\(error)")
         }
     }

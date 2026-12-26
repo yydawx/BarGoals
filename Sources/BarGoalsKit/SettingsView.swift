@@ -10,6 +10,8 @@ public struct SettingsView: View {
     @State private var githubStatus = ""
     @State private var llmStatus = ""
     @State private var importText = ""
+    @State private var isTestingLLM = false
+    @State private var isTestingSource = false
 
     public init(store: Store, coordinator: InspectionCoordinator) {
         self.store = store
@@ -32,13 +34,19 @@ public struct SettingsView: View {
                 HStack(spacing: 8) {
                     Button("测试 DeepSeek 连接") {
                         llmStatus = "测试中…"
-                        Task { llmStatus = await coordinator.testLLM(draft: draft) }
+                        Task { @MainActor in
+                            isTestingLLM = true
+                            defer { isTestingLLM = false }
+                            llmStatus = await coordinator.testLLM(draft: draft)
+                        }
                     }
+                    .disabled(isTestingLLM)
                     Text(llmStatus)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .help(llmStatus)
                 }
             }
 
@@ -50,13 +58,19 @@ public struct SettingsView: View {
                 HStack(spacing: 8) {
                     Button("测试资料源连接") {
                         githubStatus = "测试中…"
-                        Task { githubStatus = await coordinator.testSource(draft: draft) }
+                        Task { @MainActor in
+                            isTestingSource = true
+                            defer { isTestingSource = false }
+                            githubStatus = await coordinator.testSource(draft: draft)
+                        }
                     }
+                    .disabled(isTestingSource)
                     Text(githubStatus)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .help(githubStatus)
                 }
             }
 
@@ -142,11 +156,8 @@ public struct SettingsView: View {
     }
 
     private func loadDraft() {
-        let fresh = ConfigStore.load()
-        if fresh != coordinator.config {
-            coordinator.config = fresh
-        }
-        draft = fresh
+        coordinator.reloadConfigFromDiskIfChanged()
+        draft = coordinator.loadConfigDraft()
         var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         comps.hour = draft.inspectHour
         comps.minute = draft.inspectMinute
@@ -158,12 +169,16 @@ public struct SettingsView: View {
         let comps = Calendar.current.dateComponents([.hour, .minute], from: inspectTime)
         c.inspectHour = comps.hour ?? 22
         c.inspectMinute = comps.minute ?? 30
-        coordinator.saveConfig(c)
-        draft = c
-        saveStatus = "已保存"
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            if saveStatus == "已保存" { saveStatus = "" }
+        do {
+            try coordinator.saveConfig(c)
+            draft = c
+            saveStatus = "已保存"
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                if saveStatus == "已保存" { saveStatus = "" }
+            }
+        } catch {
+            saveStatus = "保存失败：\(error.localizedDescription)"
         }
     }
 }

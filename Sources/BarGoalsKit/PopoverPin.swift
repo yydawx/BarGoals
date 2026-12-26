@@ -119,6 +119,10 @@ public final class PopoverPinController {
     }
 }
 
+final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
 struct PopoverWindowProbe: NSViewRepresentable {
     let onWindow: (NSWindow?) -> Void
 
