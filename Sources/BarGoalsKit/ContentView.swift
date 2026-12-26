@@ -63,15 +63,17 @@ public struct ContentView: View {
     @State private var popoverPin = PopoverPinController()
     @State private var popoverWindowBox = WeakWindowBox()
     @AppStorage("selectedTab") private var storedTab: String = AppTab.todos.rawValue
-    @AppStorage(FocusFloatPanelSetting.key) private var showFocusFloatPanel = false
+    @AppStorage(FocusFloatPanelSetting.key) private var showFocusFloatPanel: Bool = false
 
     private var selectedTab: AppTab {
         AppTab(rawValue: storedTab) ?? .todos
     }
 
-    public init(store: Store, coordinator: InspectionCoordinator) {
+    public init(store: Store, coordinator: InspectionCoordinator, defaults: UserDefaults = .standard) {
         self.store = store
         self.coordinator = coordinator
+        _storedTab = AppStorage<String>(wrappedValue: AppTab.todos.rawValue, "selectedTab", store: defaults)
+        _showFocusFloatPanel = AppStorage<Bool>(wrappedValue: false, FocusFloatPanelSetting.key, store: defaults)
     }
 
     public var body: some View {
@@ -97,10 +99,11 @@ public struct ContentView: View {
             navBar
                 .frame(height: LayoutMetrics.navBarHeight)
             Divider()
-            ScrollView(.vertical, showsIndicators: scrollHeight > LayoutMetrics.maxScrollHeight) {
+            ScrollView(.vertical, showsIndicators: true) {
                 tabContent(tab, groups: groups, goals: goals, roadmap: roadmap, report: report, error: error)
             }
             .frame(height: min(scrollHeight, LayoutMetrics.maxScrollHeight))
+            .id("\(tab.rawValue)|\(todoSubpage)|\(focusDetail)")
             Divider()
             footer
                 .frame(height: LayoutMetrics.footerHeight)
@@ -119,7 +122,7 @@ public struct ContentView: View {
         }
         .task {
             try? await Task.sleep(for: .milliseconds(120))
-            if selectedTab == .todos { todoFieldFocused = true }
+            if selectedTab == .todos, todoSubpage == .none { todoFieldFocused = true }
         }
     }
 
@@ -1393,46 +1396,43 @@ public struct ContentView: View {
 
     private var chatBody: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if coordinator.assistantMessages.isEmpty && !coordinator.isAssistantResponding {
-                            Text("可以问目标/路线图的事，或直接让我改（如「把某目标进度改成 60%」「阶段一的某条已完成」「给某条加个备注」）；改动会列为建议，点「应用」才生效。")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        ForEach(coordinator.assistantMessages) { message in
-                            assistantMessageView(message)
-                        }
-                        if coordinator.isAssistantResponding {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("思考中…")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        if let error = coordinator.assistantError, !error.isEmpty {
-                            Text(error)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color.red)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Color.clear.frame(height: 1).id("assistantBottom")
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if coordinator.assistantMessages.isEmpty && !coordinator.isAssistantResponding {
+                        Text("可以问目标/路线图的事，或直接让我改（如「把某目标进度改成 60%」「阶段一的某条已完成」「给某条加个备注」）；改动会列为建议，点「应用」才生效。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 12)
-                    .padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(coordinator.assistantMessages) { message in
+                        assistantMessageView(message)
+                    }
+                    if coordinator.isAssistantResponding {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("思考中…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let error = coordinator.assistantError, !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ChatBottomPin(
+                        messageCount: coordinator.assistantMessages.count,
+                        isResponding: coordinator.isAssistantResponding
+                    )
+                    .frame(width: 0, height: 0)
                 }
-                .onChange(of: coordinator.assistantMessages.count) { _, _ in
-                    withAnimation { proxy.scrollTo("assistantBottom", anchor: .bottom) }
-                }
-                .onChange(of: coordinator.isAssistantResponding) { _, _ in
-                    withAnimation { proxy.scrollTo("assistantBottom", anchor: .bottom) }
-                }
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             VStack(spacing: 6) {
                 if let data = assistantImageData, let image = NSImage(data: data) {
@@ -1459,7 +1459,7 @@ public struct ContentView: View {
                     }
                     .padding(.horizontal, 12)
                 }
-                HStack(spacing: 8) {
+                HStack(alignment: .bottom, spacing: 8) {
                     Button {
                         pickImage { data, name, mime in
                             assistantImageData = data
@@ -1473,15 +1473,26 @@ public struct ContentView: View {
                             .frame(width: 22, height: 22)
                             .contentShape(Rectangle())
                     }
+                    .frame(height: 32)
                     .buttonStyle(.plain)
                     .help("添加图片")
                     .disabled(coordinator.isAssistantResponding)
-                    TextField("给 AI 助手发消息…", text: $assistantInput)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5))
-                        .onSubmit(sendAssistant)
-                        .disabled(coordinator.isAssistantResponding)
+                    AutoGrowInput(
+                        text: $assistantInput,
+                        placeholder: "给 AI 助手发消息…",
+                        minHeight: 32,
+                        maxHeight: 108,
+                        isEnabled: !coordinator.isAssistantResponding,
+                        onSubmit: sendAssistant,
+                        onPasteImage: { data, name, mime in
+                            assistantImageData = data
+                            assistantImageName = name
+                            assistantImageMime = mime
+                        }
+                    )
+                    .help("回车发送，Shift+回车换行")
                     Button("发送", action: sendAssistant)
+                        .frame(height: 32)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         .disabled(

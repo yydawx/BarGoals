@@ -305,7 +305,7 @@ public struct ReportView: View {
                     Spacer(minLength: 0)
                 }
             }
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 Button {
                     pickChatImage()
                 } label: {
@@ -315,15 +315,26 @@ public struct ReportView: View {
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
+                .frame(height: 32)
                 .buttonStyle(.plain)
                 .help("添加图片")
                 .disabled(coordinator.isChatting)
-                TextField("和巡检结果继续对话：解释你的情况或提问…", text: $chatInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5))
-                    .onSubmit(sendChat)
-                    .disabled(coordinator.isChatting)
+                AutoGrowInput(
+                    text: $chatInput,
+                    placeholder: "和巡检结果继续对话：解释你的情况或提问…",
+                    minHeight: 32,
+                    maxHeight: 108,
+                    isEnabled: !coordinator.isChatting,
+                    onSubmit: sendChat,
+                    onPasteImage: { data, name, mime in
+                        chatImageData = data
+                        chatImageName = name
+                        chatImageMime = mime
+                    }
+                )
+                .help("回车发送，Shift+回车换行")
                 Button("发送", action: sendChat)
+                    .frame(height: 32)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(

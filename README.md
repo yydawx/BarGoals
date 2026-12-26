@@ -46,7 +46,7 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
 - **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
 - 报告窗口里可**继续对话**：针对巡检结果追问或解释自己的情况；上下文包含报告、目标、路线图与对话记录，对话随报告保存；图片可点照片按钮选，或直接 ⌘V 粘贴剪贴板里的截图；对话里同样可以要求修改目标/路线图（和 AI助手一样以建议卡片确认后应用，也可按「一轮」一键应用该轮全部建议，各轮互不影响）；上下文还会带上最近 10 次巡检记录（含巡检时间）便于对比趋势
-- **AI助手**（独立 tab）：对话式了解并修改所有目标与路线图——改进度 / 截止日期、增删目标、勾选条目、改验收标准备注、增删条目；每次改动以建议卡片列出，点「应用」才生效、可忽略；支持附图片（点照片按钮或直接 ⌘V 粘贴）；自动维护《用户档案》（与目标相关的长期个人信息，如背景、时间约束、习惯、常用工具），页头「档案」可查看/手动编辑，垃圾桶按钮可清空对话；发给模型的对话历史取最近 20 条滑动窗口；对话存 `assistant.json`，档案存 `profile.md`
+- **AI助手**（独立 tab）：对话式了解并修改所有目标与路线图——改进度 / 截止日期、增删目标、勾选条目、改验收标准备注、增删条目；每次改动以建议卡片列出，点「应用」才生效、可忽略；支持附图片（点照片按钮或直接 ⌘V 粘贴）；自动维护《用户档案》（与目标相关的长期个人信息，如背景、时间约束、习惯、常用工具），页头「档案」可查看/手动编辑，垃圾桶按钮可清空对话；切到 AI 助手自动定位到最后一条对话；输入框回车发送、Shift+回车换行，随内容增高（超高内部滚动）；发给模型的对话历史取最近 20 条滑动窗口；对话存 `assistant.json`，档案存 `profile.md`
 - 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
 
 ### AI 巡检是怎么工作的
@@ -183,7 +183,7 @@ A top nav bar switches between 6 pages (last page remembered; content scrolls wh
 - **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"
 - **AI suggestions never auto-apply**: each goal-progress / roadmap-item suggestion must be explicitly applied or ignored in the report window
 - **Chat with the report**: continue the conversation inside the report window to explain context or ask follow-ups (attach an image via the photo button or by pasting with ⌘V); replies use the report, goals, roadmap and chat history, and the thread is saved with the report; it can also propose goal/roadmap edits, applied through the same confirmation cards as the AI assistant (or applied per conversation turn with one click, without touching other turns); the context also includes the last 10 inspections (each timestamped) for trend comparison
-- **AI assistant** (own tab): chat to understand and modify all goals and the roadmap — progress, deadlines, add/delete goals, check items, edit notes, add/delete items; images can be attached by file picker or ⌘V paste; it also maintains a user profile (goal-related long-term context such as background, schedule, habits, tools) that you can view or edit via the profile button; the thread is saved in `assistant.json` and the profile in `profile.md`; a header trash button clears the chat and prompts use the last 20 messages
+- **AI assistant** (own tab): chat to understand and modify all goals and the roadmap — progress, deadlines, add/delete goals, check items, edit notes, add/delete items; images can be attached by file picker or ⌘V paste; it also maintains a user profile (goal-related long-term context such as background, schedule, habits, tools) that you can view or edit via the profile button; the thread is saved in `assistant.json` and the profile in `profile.md`; a header trash button clears the chat, opening the tab jumps straight to the latest message, and the input grows with content then scrolls (Return sends, Shift+Return newlines); prompts use the last 20 messages
 - Menu bar label shows remaining todo count; footer gear opens Settings, `⋯` reveals the data file or quits
 
 ### How AI inspection works

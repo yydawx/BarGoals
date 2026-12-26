@@ -508,3 +508,395 @@ enum ChatThumbs {
         return NSBitmapImageRep(data: tiff)
     }
 }
+
+/// 聊天输入框底层文本视图：回车发送、Shift+回车换行、中文输入法选字期间回车只确认候选词；支持菜单/右键粘贴图片。
+final class ChatInputTextView: NSTextView {
+    var onSubmitKey: (() -> Void)?
+    var onPasteImageKey: ((Data, String, String) -> Void)?
+    var placeholderString: String = "" {
+        didSet { needsDisplay = true }
+    }
+
+    static func shouldSubmitOnReturn(shift: Bool, hasMarkedText: Bool) -> Bool {
+        !shift && !hasMarkedText
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76 || event.charactersIgnoringModifiers == "\r"
+        if isReturn {
+            let shift = event.modifierFlags.contains(.shift)
+            if Self.shouldSubmitOnReturn(shift: shift, hasMarkedText: hasMarkedText()) {
+                onSubmitKey?()
+                return
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    override func paste(_ sender: Any?) {
+        if let onPasteImageKey, let image = ClipboardImage.read(from: .general) {
+            onPasteImageKey(image.data, image.name, image.mime)
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholderString.isEmpty else { return }
+        let padding = textContainer?.lineFragmentPadding ?? 4
+        let x = textContainerInset.width + padding
+        let y = textContainerInset.height
+        let maxW = max(10, bounds.width - x - 10)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font ?? NSFont.systemFont(ofSize: 12.5),
+            .foregroundColor: NSColor.placeholderTextColor,
+            .paragraphStyle: paragraph,
+        ]
+        let attributed = NSAttributedString(string: placeholderString, attributes: attrs)
+        attributed.draw(with: NSRect(x: x, y: y, width: maxW, height: 24), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+
+/// 自适应高度聊天输入框：1 行起步，随内容增高到 maxHeight 后内部滚动（滚动条悬浮不占文本宽度，不引起换行跳动）。
+struct AutoGrowInput: View {
+    @Binding var text: String
+    var placeholder: String
+    var minHeight: CGFloat = 32
+    var maxHeight: CGFloat = 108
+    var isEnabled: Bool = true
+    var onSubmit: () -> Void
+    var onPasteImage: ((Data, String, String) -> Void)? = nil
+
+    var body: some View {
+        InnerEditor(
+            text: $text,
+            placeholder: placeholder,
+            minHeight: minHeight,
+            maxHeight: maxHeight,
+            isEnabled: isEnabled,
+            onSubmit: onSubmit,
+            onPasteImage: onPasteImage
+        )
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+        )
+        .opacity(isEnabled ? 1 : 0.65)
+        .accessibilityLabel(placeholder)
+    }
+
+    private struct InnerEditor: NSViewRepresentable {
+        @Binding var text: String
+        var placeholder: String
+        var minHeight: CGFloat
+        var maxHeight: CGFloat
+        var isEnabled: Bool
+        var onSubmit: () -> Void
+        var onPasteImage: ((Data, String, String) -> Void)?
+
+        final class Coordinator: NSObject, NSTextViewDelegate {
+            static var font: NSFont { NSFont.systemFont(ofSize: 12.5) }
+            static let inset = NSSize(width: 4, height: 6)
+            static let fragmentPadding: CGFloat = 4
+
+            var text: Binding<String>
+            var onSubmit: () -> Void
+            var onPasteImage: ((Data, String, String) -> Void)?
+            weak var scrollView: NSScrollView?
+
+            private let storage = NSTextStorage()
+            private let layout = NSLayoutManager()
+            private let container = NSTextContainer()
+
+            init(text: Binding<String>, onSubmit: @escaping () -> Void, onPasteImage: ((Data, String, String) -> Void)?) {
+                self.text = text
+                self.onSubmit = onSubmit
+                self.onPasteImage = onPasteImage
+                super.init()
+                container.lineFragmentPadding = Coordinator.fragmentPadding
+                container.lineBreakMode = .byWordWrapping
+                layout.addTextContainer(container)
+                storage.addLayoutManager(layout)
+            }
+
+            func measureHeight(text: String, viewWidth: CGFloat, minH: CGFloat, maxH: CGFloat) -> CGFloat {
+                let width = floor(max(80, viewWidth)) - 2 * Coordinator.inset.width - 2 * Coordinator.fragmentPadding - 2
+                let lineWidth = max(40, width)
+                if container.containerSize.width != lineWidth {
+                    container.containerSize = NSSize(width: lineWidth, height: CGFloat.greatestFiniteMagnitude)
+                }
+                let para = NSMutableParagraphStyle()
+                para.lineBreakMode = .byWordWrapping
+                let attributed = NSAttributedString(string: text, attributes: [
+                    .font: Coordinator.font,
+                    .paragraphStyle: para,
+                ])
+                if storage.string != text || storage.length != attributed.length {
+                    storage.setAttributedString(attributed)
+                }
+                layout.ensureLayout(for: container)
+                let contentH = layout.usedRect(for: container).height + 2 * Coordinator.inset.height
+                let upper = max(minH, maxH)
+                return min(max(ceil(contentH), minH), upper)
+            }
+
+            func submit() {
+                onSubmit()
+            }
+
+            func textDidChange(_ notification: Notification) {
+                guard let tv = notification.object as? NSTextView else { return }
+                if text.wrappedValue != tv.string {
+                    text.wrappedValue = tv.string
+                }
+                tv.needsDisplay = true
+                tv.scrollRangeToVisible(tv.selectedRange())
+            }
+        }
+
+        func makeCoordinator() -> Coordinator {
+            Coordinator(text: $text, onSubmit: onSubmit, onPasteImage: onPasteImage)
+        }
+
+        func makeNSView(context: Context) -> NSScrollView {
+            let scrollView = NSScrollView()
+            let textView = ChatInputTextView(frame: NSRect(x: 0, y: 0, width: 200, height: minHeight))
+            textView.delegate = context.coordinator
+            textView.isEditable = isEnabled
+            textView.isSelectable = true
+            textView.isRichText = false
+            textView.drawsBackground = false
+            textView.usesFontPanel = false
+            textView.isAutomaticQuoteSubstitutionEnabled = false
+            textView.isAutomaticDashSubstitutionEnabled = false
+            textView.isAutomaticTextReplacementEnabled = false
+            textView.font = Coordinator.font
+            textView.textColor = .labelColor
+            textView.textContainerInset = Coordinator.inset
+            textView.minSize = NSSize(width: 0, height: 0)
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            textView.isVerticallyResizable = true
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            if let container = textView.textContainer {
+                container.widthTracksTextView = true
+                container.lineFragmentPadding = Coordinator.fragmentPadding
+                container.containerSize = NSSize(width: 200, height: CGFloat.greatestFiniteMagnitude)
+            }
+            textView.placeholderString = placeholder
+            textView.string = text
+
+            let coord = context.coordinator
+            textView.onSubmitKey = { [weak coord] in coord?.submit() }
+            textView.onPasteImageKey = { [weak coord] d, n, m in coord?.onPasteImage?(d, n, m) }
+
+            scrollView.documentView = textView
+            scrollView.hasVerticalScroller = true
+            scrollView.hasHorizontalScroller = false
+            scrollView.autohidesScrollers = true
+            scrollView.scrollerStyle = .overlay
+            scrollView.drawsBackground = true
+            scrollView.backgroundColor = .textBackgroundColor
+            scrollView.borderType = .noBorder
+            context.coordinator.scrollView = scrollView
+            return scrollView
+        }
+
+        func updateNSView(_ nsView: NSScrollView, context: Context) {
+            let coord = context.coordinator
+            coord.text = $text
+            coord.onSubmit = onSubmit
+            coord.onPasteImage = onPasteImage
+            coord.scrollView = nsView
+            guard let textView = nsView.documentView as? ChatInputTextView else { return }
+            textView.onSubmitKey = { [weak coord] in coord?.submit() }
+            textView.onPasteImageKey = { [weak coord] d, n, m in coord?.onPasteImage?(d, n, m) }
+            if textView.string != text {
+                let wasClear = text.isEmpty
+                textView.string = text
+                textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+                if wasClear {
+                    nsView.contentView.scroll(to: .zero)
+                    nsView.reflectScrolledClipView(nsView.contentView)
+                }
+            }
+            if textView.placeholderString != placeholder {
+                textView.placeholderString = placeholder
+            }
+            if textView.isEditable != isEnabled {
+                textView.isEditable = isEnabled
+            }
+            textView.sizeToFit()
+            textView.needsDisplay = true
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+            let width = proposal.width ?? nsView.frame.width
+            guard width.isFinite, width > 10 else { return nil }
+            let height = context.coordinator.measureHeight(
+                text: text,
+                viewWidth: width,
+                minH: minHeight,
+                maxH: maxHeight
+            )
+            return CGSize(width: width, height: height)
+        }
+    }
+}
+
+/// 直接驱动内层 NSScrollView 定位到最后一条消息：在真实布局完成后按最终 documentView 高度对齐底部，
+/// 避免 proxy.scrollTo 在气泡尚未测高时按估算位置停住。仅在进入页面或新消息后的短窗口内吸底，用户平时上翻阅读不受干扰。
+struct ChatBottomPin: NSViewRepresentable {
+    var messageCount: Int
+    var isResponding: Bool
+    var enabled: Bool = true
+
+    @MainActor
+    final class Coordinator: @unchecked Sendable {
+        weak var probe: NSView?
+        weak var scrollView: NSScrollView?
+        private var frameObserver: NSObjectProtocol?
+        var gluedUntil: Date = .distantPast
+        var lastMessageCount: Int
+        var lastIsResponding: Bool
+        var hasMounted = false
+        var applyScheduled = false
+        var isApplying = false
+        var enabled = true
+
+        init(messageCount: Int, isResponding: Bool, enabled: Bool) {
+            self.lastMessageCount = messageCount
+            self.lastIsResponding = isResponding
+            self.enabled = enabled
+        }
+
+        deinit {
+            if let frameObserver {
+                NotificationCenter.default.removeObserver(frameObserver)
+            }
+        }
+
+        func glue(duration: TimeInterval) {
+            gluedUntil = max(gluedUntil, Date().addingTimeInterval(duration))
+            attachToScrollViewIfNeeded()
+            apply()
+            scheduleApply()
+        }
+
+        func layoutPassed() {
+            guard enabled, Date() < gluedUntil else { return }
+            apply()
+            scheduleApply()
+        }
+
+        private func attachToScrollViewIfNeeded() {
+            guard scrollView == nil, let probe, let sv = Self.enclosingScrollView(from: probe) else { return }
+            scrollView = sv
+            if let doc = sv.documentView {
+                doc.postsFrameChangedNotifications = true
+                frameObserver = NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification,
+                    object: doc,
+                    queue: nil
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated {
+                            self.documentFrameChanged()
+                        }
+                    }
+                }
+            }
+        }
+
+        private func documentFrameChanged() {
+            guard enabled, Date() < gluedUntil else { return }
+            apply()
+            scheduleApply()
+        }
+
+        private func scheduleApply() {
+            guard !applyScheduled else { return }
+            applyScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.applyScheduled = false
+                    self.apply()
+                }
+            }
+        }
+
+        func apply() {
+            attachToScrollViewIfNeeded()
+            guard !isApplying, enabled, let scrollView else { return }
+            guard let doc = scrollView.documentView else { return }
+            let clip = scrollView.contentView
+            guard doc.frame.height > 1, clip.bounds.height > 1 else { return }
+            let destinationY = doc.bounds.maxY - clip.bounds.height
+            isApplying = true
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: destinationY))
+            scrollView.reflectScrolledClipView(clip)
+            isApplying = false
+        }
+
+        private static func enclosingScrollView(from view: NSView) -> NSScrollView? {
+            var current: NSView? = view.superview
+            while let v = current {
+                if let sv = v as? NSScrollView { return sv }
+                current = v.superview
+            }
+            return nil
+        }
+    }
+
+    final class PinProbeView: NSView {
+        var onLayoutCallback: (() -> Void)?
+        override func layout() {
+            super.layout()
+            onLayoutCallback?()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(messageCount: messageCount, isResponding: isResponding, enabled: enabled)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PinProbeView(frame: .zero)
+        let coord = context.coordinator
+        view.onLayoutCallback = { [weak coord] in
+            MainActor.assumeIsolated {
+                coord?.layoutPassed()
+            }
+        }
+        coord.probe = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        let coord = context.coordinator
+        coord.probe = nsView
+        coord.enabled = enabled
+        let contentChanged = messageCount != coord.lastMessageCount || isResponding != coord.lastIsResponding
+        coord.lastMessageCount = messageCount
+        coord.lastIsResponding = isResponding
+        if !coord.hasMounted {
+            coord.hasMounted = true
+            if enabled { coord.glue(duration: 0.5) }
+        } else if enabled && contentChanged {
+            coord.glue(duration: 0.3)
+        } else {
+            coord.layoutPassed()
+        }
+    }
+}
