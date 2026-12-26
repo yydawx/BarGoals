@@ -98,7 +98,7 @@ public struct ReportView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
-            Text("巡检范围：上次巡检之后的变更（首次回看最近 \(coordinator.config.lookbackDays) 天）。")
+            Text(report.sourceNote ?? "巡检范围：上次巡检之后的变更（首次回看最近 \(coordinator.config.lookbackDays) 天）。")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
 

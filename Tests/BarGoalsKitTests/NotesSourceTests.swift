@@ -87,16 +87,16 @@ struct GitMirrorNotesSourceTests {
         defer { try? fm.removeItem(at: root) }
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
-        func git(_ args: [String]) throws {
-            let result = try GitCLI.run(["-C", work.path] + args, timeout: 30)
+        func git(_ args: [String]) async throws {
+            let result = try await GitCLI.run(["-C", work.path, "-c", "commit.gpgSign=false"] + args, timeout: 30)
             #expect(result.status == 0, "git \(args) failed: \(result.stderr)")
         }
-        try git(["init", "-q", "-b", "main"])
-        try git(["config", "user.email", "t@example.com"])
-        try git(["config", "user.name", "tester"])
+        try await git(["init", "-q", "-b", "main"])
+        try await git(["config", "user.email", "t@example.com"])
+        try await git(["config", "user.name", "tester"])
         try "# note 1\n".write(to: work.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
-        try git(["add", "."])
-        try git(["commit", "-q", "-m", "Add first note"])
+        try await git(["add", "."])
+        try await git(["commit", "-q", "-m", "Add first note"])
 
         let source = GitMirrorNotesSource(url: work.path, branch: "main", mirrorRoot: mirrors)
         let now = Date()
@@ -115,8 +115,8 @@ struct GitMirrorNotesSourceTests {
 
         try "line1\nline2\nline3\n".write(to: work.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
         try "new".write(to: work.appendingPathComponent("plan.md"), atomically: true, encoding: .utf8)
-        try git(["add", "."])
-        try git(["commit", "-q", "-m", "Update notes"])
+        try await git(["add", "."])
+        try await git(["commit", "-q", "-m", "Update notes"])
 
         // 增量：since 在两次提交之前 → 两个提交都在范围内
         let second = try await source.delta(since: now.addingTimeInterval(-3600), lookbackDays: 1, now: now)

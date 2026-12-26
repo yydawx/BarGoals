@@ -53,16 +53,17 @@ public enum GitHubError: LocalizedError {
 }
 
 public struct GitHubClient {
+    private static let sharedSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 120
+        return URLSession(configuration: cfg)
+    }()
+
     private let session: URLSession
 
     public init(session: URLSession? = nil) {
-        if let session {
-            self.session = session
-        } else {
-            let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = 30
-            self.session = URLSession(configuration: cfg)
-        }
+        self.session = session ?? Self.sharedSession
     }
 
     private static func encodeComponent(_ s: String) -> String {

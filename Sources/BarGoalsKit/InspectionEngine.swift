@@ -105,7 +105,7 @@ public enum InspectionContextBuilder {
 
     public static func excerpt(text: String, maxLines: Int, maxLineChars: Int = 160, maxTotalChars: Int = 1600) -> String {
         var lines: [String] = []
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false).prefix(maxLines) {
+        for raw in text.lazy.split(separator: "\n", omittingEmptySubsequences: false).prefix(maxLines) {
             lines.append(String(raw.prefix(maxLineChars)))
         }
         let joined = lines.joined(separator: "\n")
@@ -121,16 +121,19 @@ public enum PromptBuilder {
     """
 
     public static func systemPrompt(override: String?) -> String {
+        let suffix = "\n\n必须只输出一个 JSON 对象，严格遵循用户消息中的字段结构，不要输出 Markdown 代码块标记或其他文字。"
         if let override, !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return override
+            return override + suffix
         }
         return defaultSystemPrompt
     }
 
-    private static func shortDate(_ d: Date) -> String {
+    private static func makeDateFormatter(_ format: String) -> DateFormatter {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: d)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = format
+        return f
     }
 
     public static func inspectionUser(
@@ -147,8 +150,8 @@ public enum PromptBuilder {
         since: Date? = nil,
         note: String? = nil
     ) -> String {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd HH:mm"
+        let df = makeDateFormatter("yyyy-MM-dd HH:mm")
+        let dayFormatter = makeDateFormatter("yyyy-MM-dd")
         var out = ""
         out += "## 当前时间\n\(df.string(from: now))\n\n"
 
@@ -157,7 +160,7 @@ public enum PromptBuilder {
             out += "（无）\n"
         } else {
             for g in goals {
-                let dl = g.deadline.map { shortDate($0) } ?? "无"
+                let dl = g.deadline.map { dayFormatter.string(from: $0) } ?? "无"
                 out += "- \(g.title) | \(dl) | \(Int((g.progress * 100).rounded()))%\n"
             }
         }
@@ -182,7 +185,7 @@ public enum PromptBuilder {
             out += "\n"
         }
 
-        out += todoSection(todos: todos, now: now)
+        out += todoSection(todos: todos, now: now, dayFormatter: dayFormatter)
 
         out += "## 本次巡检范围\n"
         if let since {
@@ -203,7 +206,7 @@ public enum PromptBuilder {
         if !commits.isEmpty {
             out += "## 最近提交（最多 60 条）\n"
             for c in commits.prefix(60) {
-                let d = c.date.map { shortDate($0) } ?? "?"
+                let d = c.date.map { dayFormatter.string(from: $0) } ?? "?"
                 let msg = c.message.replacingOccurrences(of: "\n", with: " ").prefix(100)
                 out += "- [\(d)] \(msg)\n"
             }
@@ -241,7 +244,7 @@ public enum PromptBuilder {
         return out
     }
 
-    private static func todoSection(todos: [Todo], now: Date) -> String {
+    private static func todoSection(todos: [Todo], now: Date, dayFormatter: DateFormatter) -> String {
         var out = "## 个人待办完成情况（全部）\n"
         let done = todos.filter(\.isDone)
         let active = todos.filter { !$0.isDone }
@@ -249,17 +252,25 @@ public enum PromptBuilder {
         let recentDone = done.filter { ($0.completedAt ?? .distantPast) >= weekAgo }.count
         out += "共 \(todos.count) 项：已完成 \(done.count) 项，未完成 \(active.count) 项（最近 7 天完成 \(recentDone) 项）\n"
         if !active.isEmpty {
-            out += "未完成：\n"
-            for todo in active.sorted(by: { $0.createdAt < $1.createdAt }) {
-                out += "- [ ] \(todo.title)（创建于 \(shortDate(todo.createdAt))）\n"
+            out += "未完成（最多列 60 条）：\n"
+            for todo in active.sorted(by: { $0.createdAt < $1.createdAt }).prefix(60) {
+                out += "- [ ] \(todo.title)（创建于 \(dayFormatter.string(from: todo.createdAt))）\n"
             }
         }
-        if !done.isEmpty {
-            out += "已完成：\n"
-            for todo in done.sorted(by: { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }) {
-                let when = todo.completedAt.map { shortDate($0) } ?? "未知"
+        // 已完成明细只展开近 14 天（封顶 80 条），更早的用总数汇总，避免历史积累撑爆 prompt
+        let detailCutoff = now.addingTimeInterval(-14 * 24 * 3600)
+        let sortedDone = done.sorted(by: { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) })
+        let detailDone = sortedDone.filter { ($0.completedAt ?? .distantPast) >= detailCutoff }.prefix(80)
+        if !detailDone.isEmpty {
+            out += "近期已完成（近 14 天明细）：\n"
+            for todo in detailDone {
+                let when = todo.completedAt.map { dayFormatter.string(from: $0) } ?? "未知"
                 out += "- [x] \(todo.title)（完成于 \(when)）\n"
             }
+        }
+        let listedDoneCount = detailDone.count
+        if done.count > listedDoneCount {
+            out += "更早已完成：其余 \(done.count - listedDoneCount) 项（略去明细）\n"
         }
         out += "\n"
         return out
@@ -501,7 +512,9 @@ public struct InspectorEngine {
             now: now
         )
 
-        if delta.isEmpty {
+        let files = filterNotesPath(delta.files)
+        // notesPath 过滤后没有笔记变更时也不调 LLM、不产出报告，直接跳过并推进时间水位
+        if delta.isEmpty || (!notesPrefix.isEmpty && files.isEmpty) {
             var newState = state
             newState.lastInspectionAt = now
             return InspectionOutcome(
@@ -513,7 +526,6 @@ public struct InspectorEngine {
             )
         }
 
-        let files = filterNotesPath(delta.files)
         let metrics = InspectionContextBuilder.metrics(
             commits: delta.commits,
             files: files,
@@ -528,7 +540,7 @@ public struct InspectorEngine {
         )
         var excerpts: [FileExcerpt] = []
         for path in excerptPaths {
-            if let text = try? await source.fileText(path: path) {
+            if let text = try? await source.fileText(path: path, ref: delta.head) {
                 excerpts.append(FileExcerpt(
                     path: path,
                     text: InspectionContextBuilder.excerpt(text: text, maxLines: max(1, config.excerptLines))
@@ -538,6 +550,9 @@ public struct InspectorEngine {
 
         let override = promptOverrideURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         let system = PromptBuilder.systemPrompt(override: override)
+        let scopeNote: String? = notesPrefix.isEmpty
+            ? delta.note
+            : [delta.note, "文件变更仅统计目录「\(notesPrefix)」下的内容；提交列表为全仓库提交。"].compactMap { $0 }.joined(separator: " ")
         let user = PromptBuilder.inspectionUser(
             now: now,
             goals: goals,
@@ -550,7 +565,7 @@ public struct InspectorEngine {
             excerpts: excerpts,
             lookbackDays: config.lookbackDays,
             since: state.lastInspectionAt,
-            note: delta.note
+            note: scopeNote
         )
 
         if dryRun {
@@ -575,7 +590,8 @@ public struct InspectorEngine {
             findings: parsed.findings,
             metrics: metrics,
             goalSuggestions: parsed.goalSuggestions,
-            roadmapSuggestions: parsed.roadmapSuggestions
+            roadmapSuggestions: parsed.roadmapSuggestions,
+            sourceNote: scopeNote
         )
         var newState = state
         newState.lastCheckedSHA = delta.head

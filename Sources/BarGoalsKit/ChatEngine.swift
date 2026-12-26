@@ -21,6 +21,9 @@ public enum ChatPromptBuilder {
         out += "- 总结：\(report.summary)\n"
         out += "- 学习量：\(report.grade) — \(report.learningComment)\n"
         out += "- 统计：提交 \(report.metrics.commits) · 活跃 \(report.metrics.activeDays) 天 · +\(report.metrics.additions) −\(report.metrics.deletions) 行 · 文件 \(report.metrics.filesChanged) 个\n"
+        if let note = report.sourceNote, !note.isEmpty {
+            out += "- 统计口径说明：\(note)\n"
+        }
         if !report.metrics.topPaths.isEmpty {
             out += "- 主要改动：\(report.metrics.topPaths.joined(separator: "；"))\n"
         }
@@ -104,6 +107,9 @@ public enum ReportHistoryFormatter {
             out += "- 评语：\(report.learningComment)\n"
         }
         out += "- 统计：提交 \(report.metrics.commits) · 活跃 \(report.metrics.activeDays) 天 · +\(report.metrics.additions) −\(report.metrics.deletions) 行 · 文件 \(report.metrics.filesChanged) 个\n"
+        if let note = report.sourceNote, !note.isEmpty {
+            out += "- 统计口径说明：\(note)\n"
+        }
         if !report.findings.isEmpty {
             out += "- 观察：" + report.findings.joined(separator: "；") + "\n"
         }

@@ -174,6 +174,7 @@ public struct InspectionReport: Codable, Equatable, Identifiable {
     public var appliedSuggestionIDs: [UUID]?
     public var ignoredSuggestionIDs: [UUID]?
     public var chatHistory: [ChatMessage]?
+    public var sourceNote: String?
 
     public init(
         id: UUID = UUID(),
@@ -187,7 +188,8 @@ public struct InspectionReport: Codable, Equatable, Identifiable {
         roadmapSuggestions: [RoadmapSuggestion] = [],
         appliedSuggestionIDs: [UUID]? = nil,
         ignoredSuggestionIDs: [UUID]? = nil,
-        chatHistory: [ChatMessage]? = nil
+        chatHistory: [ChatMessage]? = nil,
+        sourceNote: String? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -201,6 +203,7 @@ public struct InspectionReport: Codable, Equatable, Identifiable {
         self.appliedSuggestionIDs = appliedSuggestionIDs
         self.ignoredSuggestionIDs = ignoredSuggestionIDs
         self.chatHistory = chatHistory
+        self.sourceNote = sourceNote
     }
 
     public func state(of suggestionID: UUID) -> SuggestionState {
