@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AssistantAction: Codable, Equatable, Identifiable {
+public struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var kind: String
     public var goal: String?
@@ -13,6 +13,8 @@ public struct AssistantAction: Codable, Equatable, Identifiable {
     public var title: String?
     public var applied: Bool?
     public var ignored: Bool?
+    public var goalID: UUID?
+    public var itemID: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -26,7 +28,9 @@ public struct AssistantAction: Codable, Equatable, Identifiable {
         done: Bool? = nil,
         title: String? = nil,
         applied: Bool? = nil,
-        ignored: Bool? = nil
+        ignored: Bool? = nil,
+        goalID: UUID? = nil,
+        itemID: UUID? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -40,6 +44,8 @@ public struct AssistantAction: Codable, Equatable, Identifiable {
         self.title = title
         self.applied = applied
         self.ignored = ignored
+        self.goalID = goalID
+        self.itemID = itemID
     }
 }
 
@@ -47,8 +53,8 @@ public extension AssistantAction {
     var summaryText: String {
         switch kind {
         case "set_goal_progress":
-            let pct = Int(((progress ?? 0) * 100).rounded())
-            return "目标「\(goal ?? "?")」进度 → \(pct)%"
+            let pct = (progress ?? 0).isFinite ? "\(Int(((progress ?? 0) * 100).rounded()))%" : "?"
+            return "目标「\(goal ?? "?")」进度 → \(pct)"
         case "set_goal_deadline":
             return "目标「\(goal ?? "?")」截止 → \(deadline ?? "无")"
         case "add_goal":
@@ -60,6 +66,7 @@ public extension AssistantAction {
             return "\(done == true ? "勾选" : "取消勾选")「\(stage ?? "?") › \(item ?? "?")」"
         case "set_item_note":
             let text = note ?? ""
+            if text.isEmpty { return "清空「\(stage ?? "?") › \(item ?? "?")」备注" }
             return "更新「\(stage ?? "?") › \(item ?? "?")」备注：\(text.prefix(40))\(text.count > 40 ? "…" : "")"
         case "add_item":
             return "在「\(stage ?? "?")」新增条目「\(item ?? "?")」"
@@ -71,7 +78,7 @@ public extension AssistantAction {
     }
 }
 
-public struct AssistantMessage: Codable, Equatable, Identifiable {
+public struct AssistantMessage: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var role: String
     public var content: String
@@ -110,6 +117,7 @@ public struct ParsedAssistantReply: Equatable {
     public var reply: String
     public var actions: [AssistantAction]
     public var profile: String?
+    public var droppedCount: Int = 0
 }
 
 public enum AssistantPromptBuilder {
@@ -128,11 +136,10 @@ public enum AssistantPromptBuilder {
         if goals.isEmpty {
             out += "（无）\n"
         } else {
-            let day = DateFormatter()
-            day.dateFormat = "yyyy-MM-dd"
+            let day = Self.dayFormatter()
             for g in goals {
                 let deadline = g.deadline.map { day.string(from: $0) } ?? "无"
-                out += "- \(g.title) | \(deadline) | \(Int((g.progress * 100).rounded()))%\n"
+                out += "- \(g.title) | \(deadline) | \(PromptText.percent(g.progress))\n"
             }
         }
         out += "\n"
@@ -153,7 +160,7 @@ public enum AssistantPromptBuilder {
         }
 
         if !todos.isEmpty {
-            out += "## 今天还没完成的待办\n"
+            out += "## 当前未完成待办（含顺延，最多 20 条）\n"
             for t in todos.prefix(20) {
                 out += "- \(t.title)\n"
             }
@@ -167,22 +174,18 @@ public enum AssistantPromptBuilder {
 
         out += "## 用户档案（由你维护，与用户目标相关的长期信息）\n"
         let trimmedProfile = profile.trimmingCharacters(in: .whitespacesAndNewlines)
-        out += trimmedProfile.isEmpty ? "（空）\n" : trimmedProfile + "\n"
+        let boundedProfile = String(trimmedProfile.prefix(4000))
+        out += boundedProfile.isEmpty ? "（空）\n" : boundedProfile + (trimmedProfile.count > 4000 ? "\n（档案过长已截断）" : "") + "\n"
         out += "\n"
 
         out += "## 对话记录\n"
-        for message in history {
-            if message.role == "user" {
-                out += "用户：\(message.content)\(message.imageFile != nil ? "（附了一张图片）" : "")\n\n"
-            } else {
-                out += "助手：\(message.content)\n"
-                if let actions = message.actions, !actions.isEmpty {
-                    let labels = actions.map { "\($0.kind)\($0.applied == true ? "(已应用)" : "")" }
-                    out += "（本轮操作：\(labels.joined(separator: ", "))）\n"
-                }
-                out += "\n"
+        out += PromptText.historyLines(
+            rolesAndContent: history.map { ($0.role, $0.content, $0.imageFile != nil) },
+            actionsSummary: { index in
+                guard let actions = history[index].actions else { return nil }
+                return PromptText.labels(for: actions, prefix: "本轮操作")
             }
-        }
+        )
         out += "请针对最后一条用户消息回复。\n"
         out += "输出格式：{\"reply\":\"...\",\"actions\":[...],\"profile\":\"可选：更新后的完整用户档案 Markdown（仅在需要更新时给出）\"}\n"
         out += actionInstructions
@@ -196,11 +199,63 @@ public enum AssistantPromptBuilder {
     - add_goal: {"type":"add_goal","title":"...","deadline":null}
     - delete_goal: {"type":"delete_goal","goal":"..."}
     - set_item_done: {"type":"set_item_done","stage":"...","item":"...","done":true}
-    - set_item_note: {"type":"set_item_note","stage":"...","item":"...","note":"完整的备注/验收标准文本"}
+    - set_item_note: {"type":"set_item_note","stage":"...","item":"...","note":"完整的备注/验收标准文本（传空字符串可清空备注）"}
     - add_item: {"type":"add_item","stage":"...","item":"...","note":"可选"}
     - delete_item: {"type":"delete_item","stage":"...","item":"..."}
     输出格式示例：{"reply":"好的，我把进度改成 70% 了。","actions":[{"type":"set_goal_progress","goal":"完成 K230 板卡 PR","progress":0.7}]}
     """
+
+    static func dayFormatter() -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }
+}
+
+/// 发给模型的公共文本片段：百分比安全格式化、历史滑动窗口与历史 action 摘要。
+enum PromptText {
+    static func percent(_ value: Double) -> String {
+        guard value.isFinite else { return "?" }
+        return "\(Int((value * 100).rounded()))%"
+    }
+
+    static func actionStatus(_ action: AssistantAction) -> String {
+        action.applied == true ? "(已应用)" : (action.ignored == true ? "(已忽略)" : "(待确认)")
+    }
+
+    static func labels(for actions: [AssistantAction], prefix: String) -> String? {
+        guard !actions.isEmpty else { return nil }
+        let items = actions.map { $0.summaryText + actionStatus($0) }
+        return "\(prefix)：" + items.joined(separator: "；")
+    }
+
+    /// 只发送最近 window 条历史，避免对话无限增长撑爆上下文；磁盘上的完整记录不受影响。
+    static func historyLines(
+        rolesAndContent: [(role: String, content: String, hasImage: Bool)],
+        window: Int = 20,
+        actionsSummary: (Int) -> String?
+    ) -> String {
+        var out = ""
+        let start = max(0, rolesAndContent.count - window)
+        if start > 0 {
+            out += "（更早的 \(start) 条历史消息已省略）\n\n"
+        }
+        for index in start..<rolesAndContent.count {
+            let item = rolesAndContent[index]
+            if item.role == "user" {
+                out += "用户：\(item.content)\(item.hasImage ? "（图片附件，历史图片不重发，请勿臆测图中细节）" : "")\n\n"
+            } else {
+                out += "助手：\(item.content)\n"
+                if let summary = actionsSummary(index) {
+                    out += "（\(summary)）\n"
+                }
+                out += "\n"
+            }
+        }
+        return out
+    }
 }
 
 public enum AssistantParser {
@@ -215,14 +270,17 @@ public enum AssistantParser {
     }
 
     private static func doubleValue(_ any: Any?) -> Double? {
+        let value: Double?
         switch any {
         case let n as NSNumber:
             if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
-            return n.doubleValue
+            value = n.doubleValue
         case let s as String:
-            return Double(s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "%", with: ""))
-        default: return nil
+            value = Double(s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "%", with: ""))
+        default: value = nil
         }
+        guard let value, value.isFinite else { return nil }
+        return value
     }
 
     private static func boolValue(_ any: Any?) -> Bool? {
@@ -263,7 +321,11 @@ public enum AssistantParser {
         "remove_item": "delete_item",
     ]
 
-    public static func parse(_ text: String) throws -> ParsedAssistantReply {
+    public static func parse(
+        _ text: String,
+        goals: [Goal] = [],
+        roadmap: Roadmap? = nil
+    ) throws -> ParsedAssistantReply {
         let cleaned = ReportParser.stripFences(text)
         guard let data = cleaned.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data),
@@ -273,10 +335,24 @@ public enum AssistantParser {
 
         let reply = (clean(root["reply"]) ?? clean(root["message"]) ?? clean(root["content"]) ?? "")
         var actions: [AssistantAction] = []
-        let rawActions: [Any] = (root["actions"] as? [Any] ?? [])
-            + (root["changes"] as? [Any] ?? [])
-            + (root["operations"] as? [Any] ?? [])
-        for case let dict as [String: Any] in rawActions {
+        var droppedCount = 0
+
+        // 只取第一个存在的别名键，避免模型同时给出 actions 与 changes 时重复执行
+        var rawActions: [Any] = []
+        for key in ["actions", "changes", "operations"] where root.keys.contains(key) {
+            if let arr = root[key] as? [Any] {
+                rawActions = arr
+            } else if let dict = root[key] as? [String: Any] {
+                rawActions = [dict]
+            }
+            break
+        }
+
+        for rawItem in rawActions {
+            guard let dict = rawItem as? [String: Any] else {
+                droppedCount += 1
+                continue
+            }
             let rawKind = (clean(dict["type"]) ?? clean(dict["action"]) ?? clean(dict["kind"]) ?? clean(dict["op"]) ?? "").lowercased()
             let kind = kindAliases[rawKind] ?? rawKind
             let goal = clean(dict["goal"]) ?? clean(dict["goal_title"]) ?? clean(dict["goalTitle"])
@@ -287,30 +363,38 @@ public enum AssistantParser {
             var action: AssistantAction?
             switch kind {
             case "set_goal_progress":
-                if goal != nil, var progress = doubleValue(dict["progress"]) ?? doubleValue(dict["suggested_progress"]) {
+                if let g = goal, var progress = doubleValue(dict["progress"]) ?? doubleValue(dict["suggested_progress"]) {
                     if progress > 1.0 {
                         progress = progress <= 2.0 ? 1.0 : progress / 100.0
                     }
-                    action = AssistantAction(kind: kind, goal: goal, progress: (min(max(progress, 0), 1) * 20).rounded() / 20)
+                    action = AssistantAction(kind: kind, goal: g, progress: (min(max(progress, 0), 1) * 20).rounded() / 20)
                 }
             case "set_goal_deadline":
-                if goal != nil {
+                // 仅显式给出 null / "null" 才表示清空；省略 deadline 或非法字符串都不当作清空
+                if let g = goal, dict.keys.contains("deadline") {
                     let rawDeadline = clean(dict["deadline"])
-                    action = AssistantAction(kind: kind, goal: goal, deadline: rawDeadline?.lowercased() == "null" ? nil : rawDeadline)
+                    action = AssistantAction(kind: kind, goal: g, deadline: rawDeadline?.lowercased() == "null" ? nil : rawDeadline)
                 }
             case "add_goal":
                 if let t = title ?? goal {
-                    action = AssistantAction(kind: kind, goal: nil, deadline: clean(dict["deadline"]), title: t)
+                    let rawDL = clean(dict["deadline"])
+                    let dl = rawDL?.lowercased() == "null" ? nil : rawDL
+                    action = AssistantAction(kind: kind, goal: nil, deadline: dl, title: t)
                 }
             case "delete_goal":
-                if goal != nil { action = AssistantAction(kind: kind, goal: goal) }
+                if let g = goal { action = AssistantAction(kind: kind, goal: g) }
             case "set_item_done":
-                if let s = stage, let it = item {
-                    action = AssistantAction(kind: kind, stage: s, item: it, done: boolValue(dict["done"]) ?? true)
+                if let s = stage, let it = item, let d = boolValue(dict["done"]) {
+                    action = AssistantAction(kind: kind, stage: s, item: it, done: d)
                 }
             case "set_item_note":
-                if let s = stage, let it = item, let note = clean(dict["note"]) ?? clean(dict["acceptance"]) {
-                    action = AssistantAction(kind: kind, stage: s, item: it, note: note)
+                if let s = stage, let it = item, dict.keys.contains("note") || dict.keys.contains("acceptance") {
+                    let noteAny = dict["note"] ?? dict["acceptance"]
+                    if noteAny is NSNull {
+                        action = AssistantAction(kind: kind, stage: s, item: it, note: "")
+                    } else if let noteText = noteString(noteAny) {
+                        action = AssistantAction(kind: kind, stage: s, item: it, note: noteText)
+                    }
                 }
             case "add_item":
                 if let s = stage, let it = item ?? title {
@@ -321,7 +405,35 @@ public enum AssistantParser {
             default:
                 break
             }
-            if let action { actions.append(action) }
+
+            guard var bound = action else {
+                droppedCount += 1
+                continue
+            }
+            // 预绑定当前 Store 中的目标/条目 UUID 并回填规范标题，卡片展示真实目标
+            switch bound.kind {
+            case "set_goal_progress", "set_goal_deadline":
+                if let g = bound.goal, let idx = TitleMatch.index(of: g, in: goals.map(\.title)) {
+                    bound.goalID = goals[idx].id
+                    bound.goal = goals[idx].title
+                }
+            case "delete_goal":
+                if let g = bound.goal, let idx = TitleMatch.exactIndex(of: g, in: goals.map(\.title)) {
+                    bound.goalID = goals[idx].id
+                    bound.goal = goals[idx].title
+                }
+            case "add_item":
+                if let s = bound.stage, let si = TitleMatch.index(of: s, in: (roadmap?.stages ?? []).map(\.title)) {
+                    bound.stage = roadmap?.stages[si].title
+                }
+            case "set_item_done", "set_item_note":
+                bindItem(&bound, roadmap: roadmap, exactOnly: false)
+            case "delete_item":
+                bindItem(&bound, roadmap: roadmap, exactOnly: true)
+            default:
+                break
+            }
+            actions.append(bound)
         }
 
         if reply.isEmpty && actions.isEmpty {
@@ -331,7 +443,38 @@ public enum AssistantParser {
         return ParsedAssistantReply(
             reply: reply.isEmpty ? "（已生成操作建议，请查看下方）" : reply,
             actions: actions,
-            profile: profile
+            profile: profile,
+            droppedCount: droppedCount
         )
+    }
+
+    private static func bindItem(_ action: inout AssistantAction, roadmap: Roadmap?, exactOnly: Bool) {
+        guard let roadmap, let s = action.stage, let it = action.item else { return }
+        let stageTitles = roadmap.stages.map(\.title)
+        let si = exactOnly
+            ? TitleMatch.exactIndex(of: s, in: stageTitles)
+            : TitleMatch.index(of: s, in: stageTitles)
+        guard let si else { return }
+        let stage = roadmap.stages[si]
+        let itemTitles = stage.items.map(\.title)
+        let ii = exactOnly
+            ? TitleMatch.exactIndex(of: it, in: itemTitles)
+            : TitleMatch.index(of: it, in: itemTitles)
+        guard let ii else { return }
+        action.itemID = stage.items[ii].id
+        action.stage = stage.title
+        action.item = stage.items[ii].title
+    }
+
+    /// 备注字段允许空字符串（表示清空备注），也兼容字符串数组拼接。
+    private static func noteString(_ any: Any?) -> String? {
+        if let s = any as? String {
+            return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let arr = any as? [Any] {
+            let parts = arr.compactMap { stringValue($0)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return parts.isEmpty ? "" : parts.joined(separator: "\n")
+        }
+        return stringValue(any)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -6,7 +6,8 @@ public enum FocusFloatPanelSetting {
 }
 
 final class FocusFloatPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    // 只有按钮没有文本输入：保持非激活且不接受 key，避免点击按钮抢走外部编辑器的键盘焦点
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
@@ -19,6 +20,7 @@ public final class FocusFloatPanelController {
     private let defaults: UserDefaults
     private let autosaveName: String?
     private var defaultsObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
     var panel: FocusFloatPanel?
 
     public init(
@@ -35,6 +37,9 @@ public final class FocusFloatPanelController {
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
         }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
     }
 
     public func start() {
@@ -45,6 +50,15 @@ public final class FocusFloatPanelController {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.syncVisibility()
+            }
+        }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.ensureOnScreen()
             }
         }
         Task { @MainActor in
@@ -58,12 +72,17 @@ public final class FocusFloatPanelController {
 
     public func syncVisibility() {
         if defaults.bool(forKey: FocusFloatPanelSetting.key) {
-            if let panel, panel.isVisible { return }
-            let panel = self.panel ?? makePanel()
-            panel.orderFrontRegardless()
+            let target = panel ?? makePanel()
+            ensureOnScreen()
+            target.orderFrontRegardless()
         } else {
             panel?.orderOut(nil)
         }
+    }
+
+    private func ensureOnScreen() {
+        guard let panel, !isOnAnyScreen(panel.frame) else { return }
+        panel.setFrame(defaultFrame(size: Self.panelSize), display: false)
     }
 
     private func makePanel() -> FocusFloatPanel {
@@ -121,8 +140,15 @@ struct FloatingFocusCard: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(FocusText.elapsed(store.focusElapsed(at: context.date)))
+            if store.isFocusRunning {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(FocusText.elapsed(store.focusElapsed(at: context.date)))
+                        .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.primary)
+                        .frame(minWidth: 66, alignment: .leading)
+                }
+            } else {
+                Text(FocusText.elapsed(store.focusElapsed()))
                     .font(.system(size: 18, weight: .semibold).monospacedDigit())
                     .foregroundStyle(store.isFocusPaused ? Color.secondary : Color.primary)
                     .frame(minWidth: 66, alignment: .leading)

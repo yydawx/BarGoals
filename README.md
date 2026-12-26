@@ -46,14 +46,14 @@ BarGoals 是一个原生 macOS 菜单栏小工具：SwiftUI `MenuBarExtra` 弹�
 - **巡检** — AI 巡检卡片（时间 / 学习量等级 / 待确认建议数 / 一句话总结），点开完整报告窗口；「立即巡检」
 - **AI 建议永不自动生效**：报告里的进度建议、路线图条目建议，逐条点「应用 / 忽略」才改数据
 - 报告窗口里可**继续对话**：针对巡检结果追问或解释自己的情况；上下文包含报告、目标、路线图与对话记录，对话随报告保存；图片可点照片按钮选，或直接 ⌘V 粘贴剪贴板里的截图；对话里同样可以要求修改目标/路线图（和 AI助手一样以建议卡片确认后应用，也可按「一轮」一键应用该轮全部建议，各轮互不影响）；上下文还会带上最近 10 次巡检记录（含巡检时间）便于对比趋势
-- **AI助手**（独立 tab）：对话式了解并修改所有目标与路线图——改进度 / 截止日期、增删目标、勾选条目、改验收标准备注、增删条目；每次改动以建议卡片列出，点「应用」才生效、可忽略；支持附图片（点照片按钮或直接 ⌘V 粘贴）；自动维护《用户档案》（与目标相关的长期个人信息，如背景、时间约束、习惯、常用工具），页头「档案」可查看/手动编辑；对话存 `assistant.json`，档案存 `profile.md`
+- **AI助手**（独立 tab）：对话式了解并修改所有目标与路线图——改进度 / 截止日期、增删目标、勾选条目、改验收标准备注、增删条目；每次改动以建议卡片列出，点「应用」才生效、可忽略；支持附图片（点照片按钮或直接 ⌘V 粘贴）；自动维护《用户档案》（与目标相关的长期个人信息，如背景、时间约束、习惯、常用工具），页头「档案」可查看/手动编辑，垃圾桶按钮可清空对话；发给模型的对话历史取最近 20 条滑动窗口；对话存 `assistant.json`，档案存 `profile.md`
 - 菜单栏图标旁显示未完成待办数；footer 齿轮进「设置」，`⋯` 里可显示数据文件或退出
 
 ### AI 巡检是怎么工作的
 
-- 每天固定时刻（默认 22:30，可改）自动巡检；启动时若已过点会补跑；断网 / 睡眠后同样补跑
+- 每天固定时刻（默认 22:30，可改）自动巡检；启动时若已过点会补跑；断网 / 睡眠后同样补跑；自动巡检失败后按 5 / 15 / 60 分钟退避重试（同一排班时段最多重试 3 次，400/401/402 当天不再自动重试）
 - **巡检资料位置可配置**：GitHub 仓库（链接或 `owner/name`，REST API）、CNB 等任意可 clone 的 git 仓库（本地镜像 + git diff 取增量）、或本地笔记目录（按文件修改时间筛选变更）；公开仓库不需要 token
-- **增量巡检**：只统计上一次巡检之后编辑 / 提交过的文件，每次巡检后自动推进基准时间（首次巡检回看最近 `lookbackDays` 天，默认 1）；本地目录按文件修改时间，git 源按提交时间
+- **增量巡检**：只统计上一次巡检之后编辑 / 提交过的文件，每次巡检后自动推进基准时间（首次巡检回看最近 `lookbackDays` 天，默认 1）；本地目录按文件修改时间（新增行数按变更文件总行数计，提交数恒为 0），git 源按提交时间；无新变更时只推进检查时间、不生成空报告也不覆盖上一份报告
 - **客观数字代码算**（提交数、活跃天数、增删行数、变更文件与目录分布），**主观评价交给 DeepSeek**（JSON 模式）：上下文同时带上**用户档案**、**学习路线各阶段/条目的完成情况**与**全部个人待办（未完成 / 已完成及完成日期）**，据此综合评价每个目标的完成进度（`goal_updates` 建议卡片确认后应用），并给出一句话总结、学习量等级（A/B/C/D）+ 评语、0–5 条建议、路线图条目的建议完成
 - 送给 LLM 的上下文有上限：提交 / 文件列表各最多 60 条，最多 12 个文件片段（各 30 行、1600 字符）
 - 历史报告存 `reports/`（保留最近 20 份）；system prompt 可用 `prompt.md` 外置覆盖，调 prompt 不用重新编译
@@ -127,7 +127,7 @@ make install   # 可选：拷到 /Applications（之后可在 系统设置 → �
 | --- | --- |
 | `data.json` | 待办 / 目标 / 路线图 / 专注记录 / 计时中状态 |
 | `config.json` | 配置（见上） |
-| `state.json` | 巡检检查点（`lastCheckedSHA`）与最近巡检时间 |
+| `state.json` | 巡检检查点（`lastCheckedSHA`）、最近巡检时间与自动重试退避计数（`.lock` 为跨进程文件锁） |
 | `reports/<uuid>.json` | 历史巡检报告（保留最近 20 份） |
 | `prompt.md` | 可选：覆盖巡检 system prompt |
 | `profile.md` | AI 助手维护的用户档案（与目标相关的长期个人信息） |
@@ -156,7 +156,7 @@ Sources/BarGoalsKit/       模型与 Store（JSON 持久化）、ContentView 及
                            ImportEngine / TodoPlanner / Coordinator
 Sources/BarGoals/          @main 菜单栏入口（MenuBarExtra + Window + Settings）
 Sources/bargoals-harness/  巡检 / 导入调试 CLI
-Tests/BarGoalsKitTests/    29 个单元测试（Store、巡检、导入合并、调度、专注、规划）
+Tests/BarGoalsKitTests/    89 个单元测试（Store、配置/持久化安全、巡检、导入合并、调度退避、AI 解析与并发回滚、专注、规划、资料源与 git 镜像）
 Resources/Info.plist       LSUIElement=true（不占 Dock）
 scripts/build-app.sh       打包 .app 并 ad-hoc 签名
 docs/screenshots/          README 截图（离屏渲染生成）
@@ -172,7 +172,7 @@ BarGoals is a native macOS menu bar app built with SwiftUI `MenuBarExtra` as a p
 
 ### Features
 
-A top nav bar switches between 5 pages (last page remembered; content scrolls when taller than 520pt):
+A top nav bar switches between 6 pages (last page remembered; content scrolls when taller than 520pt):
 
 - **Todos** — quick-add with Enter, check/uncheck, unfinished items roll over (tagged "yesterday" or by date), older completed ones hide automatically. Two sub-page entries at the bottom:
   - **Completion history & stats**: today / this week / this month / all-time counts, last-7-day bar chart, list of all completed todos (deletable)
@@ -183,14 +183,14 @@ A top nav bar switches between 5 pages (last page remembered; content scrolls wh
 - **Inspection** — AI inspection card (time / learning-volume grade / pending suggestions / summary); opens the full report window; "Run now"
 - **AI suggestions never auto-apply**: each goal-progress / roadmap-item suggestion must be explicitly applied or ignored in the report window
 - **Chat with the report**: continue the conversation inside the report window to explain context or ask follow-ups (attach an image via the photo button or by pasting with ⌘V); replies use the report, goals, roadmap and chat history, and the thread is saved with the report; it can also propose goal/roadmap edits, applied through the same confirmation cards as the AI assistant (or applied per conversation turn with one click, without touching other turns); the context also includes the last 10 inspections (each timestamped) for trend comparison
-- **AI assistant** (own tab): chat to understand and modify all goals and the roadmap — progress, deadlines, add/delete goals, check items, edit notes, add/delete items; images can be attached by file picker or ⌘V paste; it also maintains a user profile (goal-related long-term context such as background, schedule, habits, tools) that you can view or edit via the profile button; the thread is saved in `assistant.json` and the profile in `profile.md`
+- **AI assistant** (own tab): chat to understand and modify all goals and the roadmap — progress, deadlines, add/delete goals, check items, edit notes, add/delete items; images can be attached by file picker or ⌘V paste; it also maintains a user profile (goal-related long-term context such as background, schedule, habits, tools) that you can view or edit via the profile button; the thread is saved in `assistant.json` and the profile in `profile.md`; a header trash button clears the chat and prompts use the last 20 messages
 - Menu bar label shows remaining todo count; footer gear opens Settings, `⋯` reveals the data file or quits
 
 ### How AI inspection works
 
-- Runs daily at a fixed time (default 22:30, configurable); catches up on launch if overdue; resumes after sleep/offline
+- Runs daily at a fixed time (default 22:30, configurable); catches up on launch if overdue; resumes after sleep/offline; failed auto runs retry with 5/15/60-minute backoff (at most 3 retries per schedule slot, 400/401/402 stop auto retries for the day)
 - **Configurable notes location**: a GitHub repo (URL or `owner/repo`, REST API), any clonable git repo such as CNB (local mirror + git diff), or a local notes folder (changed files by mtime). Public repos need no token.
-- **Incremental**: only files and commits changed since the previous inspection are inspected (the first run looks back `lookbackDays` days, default 1). Local folders use file mtime; git sources use commit time.
+- **Incremental**: only files and commits changed since the previous inspection are inspected (the first run looks back `lookbackDays` days, default 1). Local folders use file mtime (additions count total lines of changed files and commits stay 0); git sources use commit time. Runs with no changes advance the checkpoint without writing a placeholder report or replacing the last report.
 - **Objective metrics computed in code** (commits, active days, added/deleted lines, changed files & top paths); **qualitative review by DeepSeek** (JSON mode): the prompt also includes the **user profile**, **roadmap stage/item completion** and **all personal todos (open / done with completion dates)** so goal progress is judged against everything; returns one-line summary, learning-volume grade (A/B/C/D) + comment, 0–5 findings, suggested goal progress, suggested roadmap item completion
 - Bounded context: up to 60 commits, 60 files, 12 file excerpts (30 lines / 1600 chars each)
 - Reports kept in `reports/` (latest 20); override the system prompt via `prompt.md` without rebuilding
@@ -233,7 +233,7 @@ First run: gear icon in the popover footer → enter your DeepSeek API key (defa
 | --- | --- |
 | `data.json` | todos / goals / roadmap / focus sessions / running timer |
 | `config.json` | configuration (permissions 600; contains secrets) |
-| `state.json` | inspection checkpoint (`lastCheckedSHA`) & last run time |
+| `state.json` | inspection checkpoint (`lastCheckedSHA`), last run time & auto-retry backoff counters (`.lock` files are cross-process locks) |
 | `reports/<uuid>.json` | inspection reports (latest 20 kept) |
 | `prompt.md` | optional system-prompt override for inspection |
 | `profile.md` | user profile maintained by the AI assistant |
@@ -262,7 +262,7 @@ Sources/BarGoalsKit/       models & Store (JSON persistence), views, Config,
                            ImportEngine / TodoPlanner / Coordinator
 Sources/BarGoals/          @main menu bar entry (MenuBarExtra + Window + Settings)
 Sources/bargoals-harness/  inspection/import debug CLI
-Tests/BarGoalsKitTests/    29 unit tests (store, inspection, import merge, scheduler, focus, planner)
+Tests/BarGoalsKitTests/    89 unit tests (store, config/persistence safety, inspection, import merge, backoff, AI parsing & in-flight rollback, focus, planner, sources & git mirrors)
 Resources/Info.plist       LSUIElement=true (no Dock icon)
 scripts/build-app.sh       bundle .app and ad-hoc sign
 docs/screenshots/          README screenshots (rendered offscreen)

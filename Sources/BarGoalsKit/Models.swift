@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Todo: Identifiable, Codable, Equatable, Hashable {
+public struct Todo: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var title: String
     public var isDone: Bool
@@ -22,7 +22,7 @@ public struct Todo: Identifiable, Codable, Equatable, Hashable {
     }
 }
 
-public struct Goal: Identifiable, Codable, Equatable, Hashable {
+public struct Goal: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var title: String
     public var deadline: Date?
@@ -56,7 +56,7 @@ public struct TodoGroups: Equatable {
     }
 }
 
-public struct FocusSession: Identifiable, Codable, Equatable, Hashable {
+public struct FocusSession: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var endedAt: Date
     public var duration: TimeInterval

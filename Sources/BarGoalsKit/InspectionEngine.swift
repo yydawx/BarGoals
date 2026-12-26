@@ -9,18 +9,25 @@ public enum TitleMatch {
             .replacingOccurrences(of: " ", with: "")
     }
 
+    /// 仅做规范化后的精确匹配；同名多条视为歧义返回 nil。
+    public static func exactIndex(of query: String, in titles: [String]) -> Int? {
+        let q = normalize(query)
+        guard !q.isEmpty else { return nil }
+        let exact = titles.indices.filter { normalize(titles[$0]) == q }
+        return exact.count == 1 ? exact[0] : nil
+    }
+
     /// 先精确匹配（规范化后），再退化到唯一的包含匹配；有歧义返回 nil。
     public static func index(of query: String, in titles: [String]) -> Int? {
         let q = normalize(query)
         guard !q.isEmpty else { return nil }
-        if let exact = titles.firstIndex(where: { normalize($0) == q }) {
-            return exact
-        }
-        let ql = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let exact = titles.indices.filter { normalize(titles[$0]) == q }
+        if exact.count == 1 { return exact[0] }
+        if exact.count > 1 { return nil }
         let fuzzy = titles.indices.filter { i in
-            let t = titles[i].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let t = normalize(titles[i])
             guard !t.isEmpty else { return false }
-            return t.contains(ql) || ql.contains(t)
+            return t.contains(q) || q.contains(t)
         }
         return fuzzy.count == 1 ? fuzzy[0] : nil
     }
@@ -31,11 +38,13 @@ public enum TitleMatch {
 public enum InspectorError: LocalizedError {
     case notConfigured(String)
     case invalidJSON(String)
+    case schemaMismatch(String)
 
     public var errorDescription: String? {
         switch self {
         case .notConfigured(let m): return m
         case .invalidJSON(let body): return "模型返回的不是有效 JSON：\(body)"
+        case .schemaMismatch(let detail): return "模型返回的 JSON 字段结构不符：\(detail)"
         }
     }
 }
@@ -291,13 +300,21 @@ public struct ParsedReport: Equatable {
 public enum ReportParser {
     public static func stripFences(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let start = trimmed.range(of: "```") {
-            let afterStart = trimmed[start.upperBound...]
-            if let newline = afterStart.firstIndex(of: "\n") {
-                let body = afterStart[newline...].dropFirst()
-                if let end = body.range(of: "```", options: .backwards) {
-                    return String(body[..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        // 本身已是合法 JSON 对象时直接返回：字符串值内部的 ``` 代码块绝不能触发外层围栏截断
+        if let data = trimmed.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data),
+           obj is [String: Any] {
+            return trimmed
+        }
+        if trimmed.hasPrefix("```"), trimmed.hasSuffix("```") {
+            var lines = trimmed.components(separatedBy: "\n")
+            if lines.count >= 2 {
+                lines.removeFirst()
+                if lines.last?.trimmingCharacters(in: .whitespaces).hasPrefix("```") == true {
+                    lines.removeLast()
                 }
+                let inner = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !inner.isEmpty { return inner }
             }
         }
         if let first = trimmed.firstIndex(of: "{"), let last = trimmed.lastIndex(of: "}") {
@@ -321,17 +338,20 @@ public enum ReportParser {
     }
 
     private static func doubleValue(_ any: Any?) -> Double? {
+        let value: Double?
         switch any {
         case let n as NSNumber:
             if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
-            return n.doubleValue
+            value = n.doubleValue
         case let s as String:
             let cleaned = s.trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "%", with: "")
-            return Double(cleaned)
+            value = Double(cleaned)
         default:
-            return nil
+            value = nil
         }
+        guard let value, value.isFinite else { return nil }
+        return value
     }
 
     private static func boolValue(_ any: Any?) -> Bool? {
@@ -411,6 +431,7 @@ public enum ReportParser {
             }
             let clamped = min(max(value, 0), 1)
             let snapped = (clamped * 20).rounded() / 20
+            if snapped == goals[idx].progress { continue }
             let reason = (stringValue(item["reason"]) ?? stringValue(item["advice"]) ?? stringValue(item["comment"]) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if goalSuggestions.contains(where: { $0.goalID == goals[idx].id }) { continue }
@@ -431,7 +452,7 @@ public enum ReportParser {
                 guard let si = TitleMatch.index(of: stageRaw, in: stageTitles) else { continue }
                 let stage = roadmap.stages[si]
                 guard let ii = TitleMatch.index(of: itemRaw, in: stage.items.map(\.title)) else { continue }
-                let done = boolValue(item["suggested_done"]) ?? boolValue(item["done"]) ?? true
+                guard let done = boolValue(item["suggested_done"]) ?? boolValue(item["done"]) else { continue }
                 let reason = (stringValue(item["reason"]) ?? stringValue(item["advice"]) ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if roadmapSuggestions.contains(where: { $0.itemID == stage.items[ii].id }) { continue }
@@ -466,7 +487,7 @@ public struct InspectionOutcome {
     public var skippedNoChanges: Bool
 }
 
-public struct InspectorEngine {
+public struct InspectorEngine: Sendable {
     public var config: AppConfig
     public var calendar: Calendar
     public var promptOverrideURL: URL?

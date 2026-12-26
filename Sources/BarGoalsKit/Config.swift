@@ -16,7 +16,7 @@ public enum AppPaths {
     public static var profileFile: URL { supportDir.appendingPathComponent("profile.md") }
 }
 
-public struct AppConfig: Codable, Equatable {
+public struct AppConfig: Codable, Equatable, Sendable {
     public var repo: String = ""
     public var branch: String = "main"
     public var notesPath: String = ""
@@ -115,7 +115,7 @@ public enum ConfigStore {
     }
 }
 
-public struct RuntimeState: Codable, Equatable {
+public struct RuntimeState: Codable, Equatable, Sendable {
     public var lastCheckedSHA: String?
     public var lastInspectionAt: Date?
     public var lastImportAt: Date?

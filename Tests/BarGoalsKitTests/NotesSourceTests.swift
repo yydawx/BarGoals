@@ -144,7 +144,7 @@ private struct FakeSource: NotesSource {
     func fileText(path: String) async throws -> String { text }
 }
 
-private final class MockLLM: LLMCompleting {
+private final class MockLLM: LLMCompleting, @unchecked Sendable {
     var reply: String
     var lastUser = ""
     init(reply: String) { self.reply = reply }

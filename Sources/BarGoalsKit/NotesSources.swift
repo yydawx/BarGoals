@@ -82,7 +82,7 @@ public struct SourceDelta {
     public var isEmpty: Bool { commits.isEmpty && files.isEmpty }
 }
 
-public protocol NotesSource {
+public protocol NotesSource: Sendable {
     /// `since` 是上一次巡检的时间；nil 表示首次巡检（回看 lookbackDays 天）。
     func delta(since: Date?, lookbackDays: Int, now: Date) async throws -> SourceDelta
     func fileText(path: String) async throws -> String
@@ -127,7 +127,7 @@ public enum NotesSourceFactory {
 
 // MARK: - GitHub REST source
 
-public struct GitHubNotesSource: NotesSource {
+public struct GitHubNotesSource: NotesSource, Sendable {
     public let client: GitHubClient
     public let repo: String
     public let branch: String
@@ -167,7 +167,7 @@ public struct GitHubNotesSource: NotesSource {
 
 // MARK: - Local directory source
 
-public struct LocalNotesSource: NotesSource {
+public struct LocalNotesSource: NotesSource, Sendable {
     public let root: URL
 
     public init(root: URL) {
@@ -376,7 +376,7 @@ enum GitCLI {
     }
 }
 
-public struct GitMirrorNotesSource: NotesSource {
+public struct GitMirrorNotesSource: NotesSource, Sendable {
     public let url: String
     public let branch: String
     public let mirrorDir: URL

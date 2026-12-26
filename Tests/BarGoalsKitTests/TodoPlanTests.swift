@@ -101,11 +101,10 @@ struct TodoPlanTests {
     }
 
     @MainActor
-    @Test func applyPlanAddsSelectedTodos() {
+    @Test func todoStatsCompletedCountsOnlyDoneTodos() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bg-plan-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = Store(fileURL: dir.appendingPathComponent("data.json"))
-        // toggleTodo 是 store 层面给 completedAt 赋值的入口，这里只验证纯统计辅助
         store.addTodo(title: "a")
         store.toggleTodo(id: store.todos[0].id)
         #expect(store.todos[0].isDone)

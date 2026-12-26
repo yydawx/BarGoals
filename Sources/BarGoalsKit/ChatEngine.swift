@@ -15,8 +15,8 @@ public enum ChatPromptBuilder {
         history: [ChatMessage],
         recentReports: [InspectionReport] = []
     ) -> String {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd HH:mm"
+        let df = Self.makeFormatter("yyyy-MM-dd HH:mm")
+        let dayFormatter = Self.makeFormatter("yyyy-MM-dd")
         var out = "## 巡检报告（\(df.string(from: report.createdAt))）\n"
         out += "- 总结：\(report.summary)\n"
         out += "- 学习量：\(report.grade) — \(report.learningComment)\n"
@@ -34,7 +34,7 @@ public enum ChatPromptBuilder {
             }
         }
         for s in report.goalSuggestions {
-            out += "- 建议把目标「\(s.goalTitle)」进度调到 \(Int((s.suggestedProgress * 100).rounded()))%：\(s.reason)\n"
+            out += "- 建议把目标「\(s.goalTitle)」进度调到 \(PromptText.percent(s.suggestedProgress))：\(s.reason)\n"
         }
         for s in report.roadmapSuggestions {
             out += "- 建议把路线图条目「\(s.stageTitle) › \(s.itemTitle)」标记为\(s.suggestedDone ? "已完成" : "未完成")：\(s.reason)\n"
@@ -50,11 +50,9 @@ public enum ChatPromptBuilder {
         if goals.isEmpty {
             out += "（无）\n"
         } else {
-            let day = DateFormatter()
-            day.dateFormat = "yyyy-MM-dd"
             for g in goals {
-                let deadline = g.deadline.map { day.string(from: $0) } ?? "无"
-                out += "- \(g.title) | \(deadline) | \(Int((g.progress * 100).rounded()))%\n"
+                let deadline = g.deadline.map { dayFormatter.string(from: $0) } ?? "无"
+                out += "- \(g.title) | \(deadline) | \(PromptText.percent(g.progress))\n"
             }
         }
         out += "\n"
@@ -74,21 +72,24 @@ public enum ChatPromptBuilder {
         }
 
         out += "## 对话记录\n"
-        for message in history {
-            if message.role == "user" {
-                out += "用户：\(message.content)\(message.imageFile != nil ? "（附了一张图片）" : "")\n\n"
-            } else {
-                out += "助手：\(message.content)\n"
-                if let actions = message.actions, !actions.isEmpty {
-                    let labels = actions.map { "\($0.summaryText)\($0.applied == true ? "(已应用)" : "")" }
-                    out += "（本轮建议：\(labels.joined(separator: "；"))）\n"
-                }
-                out += "\n"
+        out += PromptText.historyLines(
+            rolesAndContent: history.map { ($0.role, $0.content, $0.imageFile != nil) },
+            actionsSummary: { index in
+                guard let actions = history[index].actions else { return nil }
+                return PromptText.labels(for: actions, prefix: "本轮建议")
             }
-        }
+        )
         out += "请针对最后一条用户消息作答；如需修改目标或路线图，把操作放进 actions，否则 actions 为空数组。\n"
         out += AssistantPromptBuilder.actionInstructions
         return out
+    }
+
+    private static func makeFormatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = format
+        return f
     }
 }
 
@@ -96,6 +97,8 @@ public enum ChatPromptBuilder {
 public enum ReportHistoryFormatter {
     private static let df: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
         f.dateFormat = "yyyy-MM-dd HH:mm"
         return f
     }()

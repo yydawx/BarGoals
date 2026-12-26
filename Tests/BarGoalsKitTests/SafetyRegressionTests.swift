@@ -259,7 +259,7 @@ struct SafetyRegressionTests {
         #expect(due(24 * 3600, failures: 4))
     }
 
-    private final class StubLLM: LLMCompleting {
+    private final class StubLLM: LLMCompleting, @unchecked Sendable {
         var reply: String
         var callCount = 0
         init(reply: String) { self.reply = reply }

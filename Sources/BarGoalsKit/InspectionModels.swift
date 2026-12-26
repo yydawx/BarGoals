@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Roadmap
 
-public struct RoadmapItem: Identifiable, Codable, Equatable, Hashable {
+public struct RoadmapItem: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var title: String
     public var isDone: Bool
@@ -16,7 +16,7 @@ public struct RoadmapItem: Identifiable, Codable, Equatable, Hashable {
     }
 }
 
-public struct RoadmapStage: Identifiable, Codable, Equatable, Hashable {
+public struct RoadmapStage: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var title: String
     public var items: [RoadmapItem]
@@ -30,7 +30,7 @@ public struct RoadmapStage: Identifiable, Codable, Equatable, Hashable {
     public var doneCount: Int { items.filter { $0.isDone }.count }
 }
 
-public struct Roadmap: Codable, Equatable, Hashable {
+public struct Roadmap: Codable, Equatable, Hashable, Sendable {
     public var title: String
     public var stages: [RoadmapStage]
 
@@ -42,7 +42,7 @@ public struct Roadmap: Codable, Equatable, Hashable {
 
 // MARK: - Inspection
 
-public struct InspectionMetrics: Codable, Equatable {
+public struct InspectionMetrics: Codable, Equatable, Sendable {
     public var commits: Int
     public var activeDays: Int
     public var additions: Int
@@ -76,7 +76,7 @@ public struct InspectionMetrics: Codable, Equatable {
     }
 }
 
-public struct GoalSuggestion: Codable, Equatable, Identifiable {
+public struct GoalSuggestion: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var goalID: UUID?
     public var goalTitle: String
@@ -98,7 +98,7 @@ public struct GoalSuggestion: Codable, Equatable, Identifiable {
     }
 }
 
-public struct RoadmapSuggestion: Codable, Equatable, Identifiable {
+public struct RoadmapSuggestion: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var stageTitle: String
     public var itemTitle: String
@@ -129,7 +129,7 @@ public enum SuggestionState {
     case ignored
 }
 
-public struct ChatMessage: Codable, Equatable, Identifiable {
+public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var role: String
     public var content: String
@@ -161,7 +161,7 @@ public extension ChatMessage {
     }
 }
 
-public struct InspectionReport: Codable, Equatable, Identifiable {
+public struct InspectionReport: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var createdAt: Date
     public var summary: String
@@ -300,7 +300,11 @@ public final class ReportStore {
     }
 
     public func latest() -> InspectionReport? {
-        // 先只解码轻量头字段排序，避免为了取最新一份把全部历史报告的完整对话都解码一遍
+        recent(limit: 1).first
+    }
+
+    /// 按时间倒序只完整解码最近 limit 份报告，其余仅读轻量头字段排序。
+    public func recent(limit: Int) -> [InspectionReport] {
         let candidates: [(url: URL, createdAt: Date)] = jsonFiles().compactMap { url in
             guard let data = try? Data(contentsOf: url) else { return nil }
             if let header = try? Self.decoder.decode(ReportHeader.self, from: data) {
@@ -309,10 +313,11 @@ public final class ReportStore {
             let mtime = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
             return (url, mtime ?? .distantPast)
         }
-        guard let newestURL = candidates.max(by: { $0.createdAt < $1.createdAt })?.url,
-              let data = try? Data(contentsOf: newestURL),
-              let report = try? Self.decoder.decode(InspectionReport.self, from: data) else { return nil }
-        return report
+        let ordered = candidates.sorted { $0.createdAt > $1.createdAt }.prefix(max(0, limit))
+        return ordered.compactMap { item -> InspectionReport? in
+            guard let data = try? Data(contentsOf: item.url) else { return nil }
+            return try? Self.decoder.decode(InspectionReport.self, from: data)
+        }
     }
 
     public func prune(keep: Int = 20) {

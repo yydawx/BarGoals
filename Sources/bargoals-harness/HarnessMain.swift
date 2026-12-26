@@ -184,7 +184,7 @@ struct HarnessMain {
             goals: store.sortedGoals(),
             roadmap: store.roadmap,
             history: withUser.chatHistory ?? [],
-            recentReports: ReportStore().all()
+            recentReports: ReportStore().recent(limit: 10)
         )
         do {
             let raw = try await DeepSeekClient(config: config).complete(
@@ -246,7 +246,7 @@ struct HarnessMain {
             roadmap: store.roadmap,
             todos: store.todoGroups().active,
             profile: profile,
-            reports: ReportStore().all(),
+            reports: ReportStore().recent(limit: 10),
             history: history
         )
         do {
@@ -257,7 +257,7 @@ struct HarnessMain {
                 imageMime: imageMime,
                 jsonMode: true
             )
-            let parsed = try AssistantParser.parse(raw)
+            let parsed = try AssistantParser.parse(raw, goals: store.sortedGoals(), roadmap: store.roadmap)
             print("回复：\(parsed.reply)")
             if let p = parsed.profile, !p.isEmpty { print("（模型给出了档案更新，\(p.count) 字）") }
             for action in parsed.actions {

@@ -243,6 +243,7 @@ struct GoalCard: View {
     let onDelete: () -> Void
 
     @State private var hovering = false
+    @State private var dragProgress: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -276,14 +277,24 @@ struct GoalCard: View {
             }
             HStack(spacing: 8) {
                 Slider(
-                    value: Binding(get: { goal.progress }, set: { onProgress($0) }),
-                    in: 0...1
+                    value: Binding(
+                        get: { dragProgress ?? goal.progress },
+                        set: { dragProgress = $0 }
+                    ),
+                    in: 0...1,
+                    step: 0.05,
+                    onEditingChanged: { editing in
+                        if !editing, let value = dragProgress {
+                            onProgress(value)
+                            dragProgress = nil
+                        }
+                    }
                 )
                 .controlSize(.small)
                 .tint(goal.progress >= 1 ? Color.green : Color.accentColor)
                 .accessibilityLabel("目标进度")
 
-                Text("\(Int((goal.progress * 100).rounded()))%")
+                Text("\(Int(((dragProgress ?? goal.progress) * 100).rounded()))%")
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(width: 34, alignment: .trailing)
@@ -463,5 +474,37 @@ struct RoadmapStageRow: View {
         .padding(.leading, 28)
         .padding(.trailing, 8)
         .padding(.bottom, 6)
+    }
+}
+
+@MainActor
+enum ChatThumbs {
+    private static let cache = NSCache<NSString, NSImage>()
+
+    static func image(named file: String, in dir: URL) -> NSImage? {
+        let key = (dir.path as NSString).appendingPathComponent(file) as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let full = NSImage(contentsOf: dir.appendingPathComponent(file)),
+              let data = full.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: data),
+              let thumbRep = downscaled(rep, maxPixel: 420) else { return nil }
+        let thumb = NSImage(size: NSSize(width: thumbRep.pixelsWide, height: thumbRep.pixelsHigh))
+        thumb.addRepresentation(thumbRep)
+        cache.setObject(thumb, forKey: key)
+        return thumb
+    }
+
+    private static func downscaled(_ rep: NSBitmapImageRep, maxPixel: CGFloat) -> NSBitmapImageRep? {
+        let w = CGFloat(rep.pixelsWide)
+        let h = CGFloat(rep.pixelsHigh)
+        guard w > 0, h > 0 else { return nil }
+        let scale = min(1.0, maxPixel / max(w, h))
+        let target = NSSize(width: max(1, (w * scale).rounded()), height: max(1, (h * scale).rounded()))
+        let out = NSImage(size: target)
+        out.lockFocus()
+        rep.draw(in: NSRect(origin: .zero, size: target))
+        out.unlockFocus()
+        guard let tiff = out.tiffRepresentation else { return nil }
+        return NSBitmapImageRep(data: tiff)
     }
 }

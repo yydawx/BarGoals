@@ -10,6 +10,7 @@ public struct ReportView: View {
     @State private var chatImageName: String?
     @State private var chatImageMime = "image/png"
     @State private var pasteMonitor: Any?
+    @State private var reportWindowBox = WeakWindowBox()
 
     public init(store: Store, coordinator: InspectionCoordinator) {
         self.store = store
@@ -46,10 +47,11 @@ public struct ReportView: View {
             bottomBar
         }
         .frame(minWidth: 460, minHeight: 460)
+        .background(PopoverWindowProbe { reportWindowBox.window = $0 })
         .onAppear {
             if pasteMonitor == nil {
-                pasteMonitor = ClipboardImage.installPasteMonitor {
-                    guard !coordinator.isChatting else { return false }
+                pasteMonitor = ClipboardImage.installPasteMonitor { event in
+                    guard event.window === reportWindowBox.window, !coordinator.isChatting else { return false }
                     guard let clipboard = ClipboardImage.read() else { return false }
                     chatImageData = clipboard.data
                     chatImageName = clipboard.name
@@ -172,6 +174,7 @@ public struct ReportView: View {
                         coordinator.clearChatHistory()
                     }
                     .controlSize(.small)
+                    .disabled(coordinator.isChatting)
                 }
             }
             if history.isEmpty && !coordinator.isChatting {
@@ -221,7 +224,7 @@ public struct ReportView: View {
             if isUser { Spacer(minLength: 40) }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
                 if let file = message.imageFile,
-                   let image = NSImage(contentsOf: AppPaths.imagesDir.appendingPathComponent(file)) {
+                   let image = ChatThumbs.image(named: file, in: coordinator.imagesDirURL) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
@@ -380,8 +383,8 @@ public struct ReportView: View {
                     coordinator.applyGoalSuggestion(s, in: report)
                 })
             }
-            let cur = current.map { "（当前 \(Int(($0 * 100).rounded()))%）" } ?? ""
-            Text("建议进度 \(Int((s.suggestedProgress * 100).rounded()))%\(cur)")
+            let cur = current.map { "（当前 \(PromptText.percent($0))）" } ?? ""
+            Text("建议进度 \(PromptText.percent(s.suggestedProgress))\(cur)")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             if !s.reason.isEmpty {

@@ -52,7 +52,7 @@ public enum GitHubError: LocalizedError {
     }
 }
 
-public struct GitHubClient {
+public struct GitHubClient: Sendable {
     private static let sharedSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 30

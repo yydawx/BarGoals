@@ -37,11 +37,84 @@ public struct ImportSpec: Codable, Equatable {
 public enum ImportParser {
     public static func parse(_ text: String) throws -> ImportSpec {
         let cleaned = ReportParser.stripFences(text)
-        guard let data = cleaned.data(using: .utf8),
-              let spec = try? JSONDecoder().decode(ImportSpec.self, from: data) else {
+        guard let data = cleaned.data(using: .utf8) else {
             throw InspectorError.invalidJSON(String(cleaned.prefix(200)))
         }
-        return spec
+        let obj: Any
+        do {
+            obj = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            throw InspectorError.invalidJSON(String(cleaned.prefix(200)))
+        }
+        guard let root = obj as? [String: Any] else {
+            throw InspectorError.schemaMismatch("顶层应为 JSON 对象")
+        }
+
+        var goals: [ImportGoalSpec] = []
+        if let rawGoals = root["goals"] as? [Any] {
+            for case let dict as [String: Any] in rawGoals {
+                guard let title = string(dict["title"]) ?? string(dict["goal"]), !title.isEmpty else { continue }
+                let deadline = string(dict["deadline"])
+                goals.append(ImportGoalSpec(title: title, deadline: deadline?.lowercased() == "null" ? nil : deadline))
+            }
+        }
+
+        var roadmapSpec: ImportRoadmapSpec?
+        if let rm = root["roadmap"] as? [String: Any] {
+            var stages: [ImportStageSpec] = []
+            for case let st as [String: Any] in (rm["stages"] as? [Any] ?? []) {
+                guard let stageTitle = string(st["title"] ?? st["stage"]), !stageTitle.isEmpty else { continue }
+                var items: [ImportItemSpec] = []
+                for case let it as [String: Any] in (st["items"] as? [Any] ?? []) {
+                    guard let itemTitle = string(it["title"] ?? it["item"]), !itemTitle.isEmpty else { continue }
+                    items.append(ImportItemSpec(
+                        title: itemTitle,
+                        done: bool(it["done"]),
+                        note: noteText(it["note"] ?? it["acceptance"])
+                    ))
+                }
+                stages.append(ImportStageSpec(title: stageTitle, items: items))
+            }
+            roadmapSpec = ImportRoadmapSpec(title: string(rm["title"]), stages: stages)
+        }
+
+        if goals.isEmpty && (roadmapSpec?.stages?.isEmpty ?? true) {
+            throw InspectorError.schemaMismatch("没有解析到任何非空目标或路线图条目")
+        }
+        return ImportSpec(goals: goals, roadmap: roadmapSpec)
+    }
+
+    private static func string(_ any: Any?) -> String? {
+        switch any {
+        case let s as String: return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            return n.stringValue
+        default: return nil
+        }
+    }
+
+    private static func bool(_ any: Any?) -> Bool? {
+        switch any {
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue }
+            return n.doubleValue != 0
+        case let s as String:
+            switch s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "yes", "1": return true
+            case "false", "no", "0": return false
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
+    private static func noteText(_ any: Any?) -> String? {
+        if let arr = any as? [Any] {
+            let parts = arr.compactMap { string($0) }.filter { !$0.isEmpty }
+            return parts.isEmpty ? nil : parts.joined(separator: "\n")
+        }
+        return string(any).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

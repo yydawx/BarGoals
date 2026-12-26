@@ -75,12 +75,12 @@ public struct ContentView: View {
     }
 
     public var body: some View {
+        let tab = selectedTab
         let groups = store.todoGroups()
-        let goals = store.sortedGoals()
+        let goals = tab == .goals ? store.sortedGoals() : []
         let roadmap = store.roadmap
         let report = coordinator.latestReport
         let error = coordinator.lastError
-        let tab = selectedTab
         let scrollHeight = scrollContentHeight(
             tab: tab,
             groups: groups,
@@ -381,9 +381,7 @@ public struct ContentView: View {
 
             HStack(spacing: 8) {
                 Button {
-                    let trimmed = planFreeHours.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let hours = Double(trimmed) ?? 2
-                    let minutes = max(10, min(Int((hours * 60).rounded()), 720))
+                    let minutes = TodoPlanParser.freeMinutes(from: planFreeHours)
                     Task { await coordinator.runTodoPlan(freeMinutes: minutes, prompt: planPrompt) }
                 } label: {
                     HStack(spacing: 4) {
@@ -1350,6 +1348,18 @@ public struct ContentView: View {
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Button {
+                    coordinator.clearAssistantChat()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(coordinator.assistantMessages.isEmpty || coordinator.isAssistantResponding)
+                .help("清空对话")
+                .accessibilityLabel("清空对话")
+                Button {
                     if showProfileEditor {
                         showProfileEditor = false
                     } else {
@@ -1486,8 +1496,10 @@ public struct ContentView: View {
         }
         .onAppear {
             if pasteMonitor == nil {
-                pasteMonitor = ClipboardImage.installPasteMonitor {
-                    guard !coordinator.isAssistantResponding else { return false }
+                pasteMonitor = ClipboardImage.installPasteMonitor { event in
+                    guard event.window === popoverWindowBox.window,
+                          selectedTab == .assistant, !showProfileEditor,
+                          !coordinator.isAssistantResponding else { return false }
                     guard let clipboard = ClipboardImage.read() else { return false }
                     assistantImageData = clipboard.data
                     assistantImageName = clipboard.name
@@ -1585,7 +1597,7 @@ public struct ContentView: View {
                 if isUser { Spacer(minLength: 36) }
                 VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
                     if let file = message.imageFile,
-                       let image = NSImage(contentsOf: AppPaths.imagesDir.appendingPathComponent(file)) {
+                       let image = ChatThumbs.image(named: file, in: coordinator.imagesDirURL) {
                         Image(nsImage: image)
                             .resizable()
                             .scaledToFit()
@@ -1805,7 +1817,7 @@ public struct ContentView: View {
                 }
                 height += 12
             case .history:
-                let count = TodoStats.completed(store.todos).count
+                let count = store.todos.reduce(0) { $0 + ($1.isDone && $1.completedAt != nil ? 1 : 0) }
                 height = 12 + 24
                 height += 10 + 34 + 4 + 16 + 8 + 56
                 height += 8 + (count == 0 ? 22 : CGFloat(count) * LayoutMetrics.historyRowHeight)

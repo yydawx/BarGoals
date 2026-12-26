@@ -106,35 +106,55 @@ public enum TodoPlannerPromptBuilder {
 }
 
 public enum TodoPlanParser {
-    private struct DTO: Decodable {
-        struct Item: Decodable {
-            var title: String?
-            var minutes: Double?
-            var reason: String?
-        }
-        var summary: String?
-        var todos: [Item]?
-    }
-
     public static func parse(_ text: String) throws -> ParsedTodoPlan {
         let cleaned = ReportParser.stripFences(text)
-        guard let data = cleaned.data(using: .utf8),
-              let dto = try? JSONDecoder().decode(DTO.self, from: data) else {
+        guard let data = cleaned.data(using: .utf8) else {
             throw InspectorError.invalidJSON(String(cleaned.prefix(200)))
         }
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw InspectorError.invalidJSON(String(cleaned.prefix(200)))
+        }
+        let rawItems = root["todos"] as? [Any] ?? []
         var items: [PlannedTodoItem] = []
-        for raw in dto.todos ?? [] {
-            let title = (raw.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        for case let raw as [String: Any] in rawItems {
+            let title = ((raw["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { continue }
-            let minutes = raw.minutes.map { Int(min(max($0.rounded(), 0), 480)) }
-            let reason = (raw.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !items.contains(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(title) }) else { continue }
+            let minutes = parseMinutes(raw["minutes"])
+            let reason = ((raw["reason"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             items.append(PlannedTodoItem(title: title, minutes: minutes, reason: reason.isEmpty ? nil : reason))
-            if items.count >= 12 { break }
+            if items.count >= 8 { break }
         }
         guard !items.isEmpty else {
             throw InspectorError.invalidJSON("没有解析到任何待办：\(cleaned.prefix(120))")
         }
-        let summary = (dto.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = ((root["summary"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return ParsedTodoPlan(summary: summary.isEmpty ? "今日计划" : summary, items: items)
+    }
+
+    private static func parseMinutes(_ any: Any?) -> Int? {
+        var value: Double?
+        switch any {
+        case let n as NSNumber:
+            if CFGetTypeID(n) != CFBooleanGetTypeID() { value = n.doubleValue }
+        case let s as String:
+            if let direct = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                value = direct
+            } else {
+                let range = s.range(of: #"\d+(\.\d+)?"#, options: .regularExpression)
+                if let range { value = Double(s[range]) }
+            }
+        default:
+            break
+        }
+        guard let value, value.isFinite else { return nil }
+        return Int(min(max(value.rounded(), 0), 480))
+    }
+
+    /// 今日空闲小时解析：拒绝 NaN/Inf/超范围值并先在 Double 域夹取，避免 Int 转换溢出崩溃。
+    public static func freeMinutes(from input: String) -> Int {
+        let raw = Double(input.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 2
+        let hours = raw.isFinite ? min(max(raw, 0), 12) : 2
+        return max(10, min(Int((hours * 60).rounded()), 720))
     }
 }

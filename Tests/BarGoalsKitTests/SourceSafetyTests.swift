@@ -89,7 +89,7 @@ struct SourceSafetyTests {
         }
     }
 
-    private final class CountingLLM: LLMCompleting {
+    private final class CountingLLM: LLMCompleting, @unchecked Sendable {
         var count = 0
         func complete(system: String, user: String, jsonMode: Bool) async throws -> String {
             count += 1

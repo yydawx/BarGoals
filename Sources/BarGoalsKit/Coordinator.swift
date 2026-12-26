@@ -175,6 +175,7 @@ public final class InspectionCoordinator: ObservableObject {
                     s.inspectionFailureCount = nil
                 }
                 reportStore.prune()
+                cleanupOrphanImages()
                 state = merged
                 latestReport = report
             }
@@ -231,7 +232,7 @@ public final class InspectionCoordinator: ObservableObject {
             latestReport = report
             try? reportStore.save(report)
         } else {
-            chatError = "无法应用：没找到对应的目标/路线图条目，可能标题已变化"
+            chatError = "无法应用：条目不存在、同名有歧义，或日期/参数格式不正确"
         }
     }
 
@@ -258,7 +259,7 @@ public final class InspectionCoordinator: ObservableObject {
             }
             report.chatHistory?[mi].actions = actions
         }
-        chatError = result.failedCount > 0 ? "\(result.failedCount) 项建议未找到对应条目，未应用" : nil
+        chatError = result.failedCount > 0 ? "\(result.failedCount) 项建议未应用（条目不存在/有歧义或参数格式不正确）" : nil
         latestReport = report
         try? reportStore.save(report)
     }
@@ -308,48 +309,79 @@ public final class InspectionCoordinator: ObservableObject {
         chatError = nil
         defer { isChatting = false }
 
+        let normalizedPNG = imageData.flatMap { ClipboardImage.normalizedPNG(from: $0) }
+        let sendImageData = normalizedPNG ?? imageData
+        let sendImageMime = normalizedPNG != nil ? "image/png" : imageMime
+
+        let userMessage = ChatMessage(
+            role: "user",
+            content: trimmed,
+            imageFile: sendImageData.flatMap { saveImageFile($0, mime: sendImageMime) }
+        )
         var withUser = report
-        let chatImageFile = imageData.flatMap { saveImageFile($0, mime: imageMime) }
-        withUser.chatHistory = (report.chatHistory ?? []) + [
-            ChatMessage(role: "user", content: trimmed, imageFile: chatImageFile),
-        ]
-        latestReport = withUser
-        try? reportStore.save(withUser)
+        withUser.chatHistory = (report.chatHistory ?? []) + [userMessage]
         do {
+            try reportStore.save(withUser)
+        } catch {
+            chatError = "对话保存失败：\(error.localizedDescription)"
+            return false
+        }
+        latestReport = withUser
+        do {
+            let goals = store.sortedGoals()
             let userPrompt = ChatPromptBuilder.user(
                 report: withUser,
-                goals: store.sortedGoals(),
+                goals: goals,
                 roadmap: store.roadmap,
                 history: withUser.chatHistory ?? [],
-                recentReports: reportStore.all()
+                recentReports: reportStore.recent(limit: 10)
             )
-            let raw = try await DeepSeekClient(config: config).complete(
+            let raw = try await llmFactory(config).complete(
                 system: ChatPromptBuilder.system,
                 user: userPrompt,
-                imageData: imageData,
-                imageMime: imageMime,
+                imageData: sendImageData,
+                imageMime: sendImageMime,
                 jsonMode: true
             )
-            let parsed = try AssistantParser.parse(raw)
-            var after = latestReport ?? withUser
-            guard after.id == withUser.id else { return false }
-            after.chatHistory = (after.chatHistory ?? []) + [
-                ChatMessage(
-                    role: "assistant",
-                    content: parsed.reply,
-                    actions: parsed.actions.isEmpty ? nil : parsed.actions
-                ),
-            ]
-            latestReport = after
-            try? reportStore.save(after)
-            return true
+            let parsed = try AssistantParser.parse(raw, goals: goals, roadmap: store.roadmap)
+            let replyText = parsed.droppedCount > 0
+                ? parsed.reply + "\n\n（有 \(parsed.droppedCount) 条建议格式不完整，未生成卡片）"
+                : parsed.reply
+            let replyMessage = ChatMessage(
+                role: "assistant",
+                content: replyText,
+                actions: parsed.actions.isEmpty ? nil : parsed.actions
+            )
+            if var after = latestReport, after.id == withUser.id {
+                after.chatHistory = (after.chatHistory ?? []) + [replyMessage]
+                do {
+                    try reportStore.save(after)
+                    latestReport = after
+                } catch {
+                    lastError = "对话保存失败：\(error.localizedDescription)"
+                }
+                return true
+            } else {
+                // 在途期间新巡检替换了 latestReport：把回复写回它原本所属的报告，绝不静默丢弃
+                _ = try? reportStore.update(id: withUser.id) { r in
+                    r.chatHistory = (r.chatHistory ?? []) + [replyMessage]
+                }
+                chatError = "回复已保存到上一份报告（当前窗口显示的是新巡检报告）"
+                return true
+            }
         } catch {
-            // 失败：撤回刚加入的 user 消息，方便修改后重发
-            var reverted = latestReport ?? withUser
-            if reverted.id == withUser.id {
-                reverted.chatHistory = report.chatHistory
-                latestReport = reverted
-                try? reportStore.save(reverted)
+            // 定点回滚：只移除本次发送的 user 消息，保留在途期间用户做过的应用/忽略等修改
+            if var current = latestReport, current.id == withUser.id {
+                current.chatHistory = current.chatHistory?.filter { $0.id != userMessage.id }
+                latestReport = current
+                try? reportStore.save(current)
+            } else {
+                _ = try? reportStore.update(id: withUser.id) { r in
+                    r.chatHistory = r.chatHistory?.filter { $0.id != userMessage.id }
+                }
+            }
+            if let file = userMessage.imageFile {
+                try? FileManager.default.removeItem(at: imagesDirURL.appendingPathComponent(file))
             }
             chatError = Self.describe(error)
             return false
@@ -357,12 +389,27 @@ public final class InspectionCoordinator: ObservableObject {
     }
 
     public func clearChatHistory() {
+        guard !isChatting else { return }
         guard var report = latestReport else { return }
         guard report.chatHistory?.isEmpty == false else { return }
         report.chatHistory = nil
         latestReport = report
         try? reportStore.save(report)
         chatError = nil
+        cleanupOrphanImages()
+    }
+
+    /// 清理不再被任何现存报告或助手对话引用的图片文件。
+    private func cleanupOrphanImages() {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(atPath: imagesDirURL.path) else { return }
+        var referenced = Set(assistantMessages.compactMap(\.imageFile))
+        for report in reportStore.all() {
+            referenced.formUnion((report.chatHistory ?? []).compactMap(\.imageFile))
+        }
+        for file in files where !referenced.contains(file) {
+            try? fm.removeItem(at: imagesDirURL.appendingPathComponent(file))
+        }
     }
 
     // MARK: - Config
@@ -430,7 +477,7 @@ public final class InspectionCoordinator: ObservableObject {
             let truncated = String(body.prefix(24000))
             let goals = store.sortedGoals()
             let prompt = ImportPromptBuilder.user(fileText: truncated, existingGoals: goals, roadmap: store.roadmap)
-            let raw = try await DeepSeekClient(config: draft).complete(system: ImportPromptBuilder.system, user: prompt, jsonMode: true)
+            let raw = try await llmFactory(draft).complete(system: ImportPromptBuilder.system, user: prompt, jsonMode: true)
             let spec = try ImportParser.parse(raw)
             let plan = ImportMerger.makePlan(spec: spec, goals: goals, roadmap: store.roadmap)
             if plan.hasChanges {
@@ -486,7 +533,7 @@ public final class InspectionCoordinator: ObservableObject {
                 freeMinutes: freeMinutes,
                 userPrompt: prompt
             )
-            let raw = try await DeepSeekClient(config: config).complete(
+            let raw = try await llmFactory(config).complete(
                 system: TodoPlannerPromptBuilder.system,
                 user: userPrompt,
                 jsonMode: true
@@ -511,14 +558,23 @@ public final class InspectionCoordinator: ObservableObject {
 
     public func applyTodoPlan() {
         guard let plan = todoPlan else { return }
-        let titles = plan.items.filter { todoPlanSelection.contains($0.id) }.map(\.title)
-        for title in titles {
-            store.addTodo(title: title)
+        var existingActive = Set(store.todos.filter { !$0.isDone }.map { TitleMatch.normalize($0.title) })
+        var titles: [String] = []
+        for item in plan.items where todoPlanSelection.contains(item.id) {
+            let key = TitleMatch.normalize(item.title)
+            guard !existingActive.contains(key) else { continue }
+            existingActive.insert(key)
+            titles.append(item.title)
+        }
+        store.performBatch {
+            for title in titles {
+                store.addTodo(title: title)
+            }
         }
         todoPlan = nil
         todoPlanSelection = []
         planError = nil
-        planMessage = titles.isEmpty ? "没有选择要导入的待办" : "已导入 \(titles.count) 项待办"
+        planMessage = titles.isEmpty ? "没有需要导入的新待办（为空或已存在同名待办）" : "已导入 \(titles.count) 项待办"
     }
 
     public func cancelTodoPlan() {
@@ -576,46 +632,63 @@ public final class InspectionCoordinator: ObservableObject {
         assistantError = nil
         defer { isAssistantResponding = false }
 
-        let before = assistantMessages
-        let assistantImageFile = imageData.flatMap { saveImageFile($0, mime: imageMime) }
-        assistantMessages.append(AssistantMessage(role: "user", content: trimmed, imageFile: assistantImageFile))
+        let normalizedPNG = imageData.flatMap { ClipboardImage.normalizedPNG(from: $0) }
+        let sendImageData = normalizedPNG ?? imageData
+        let sendImageMime = normalizedPNG != nil ? "image/png" : imageMime
+
+        let userMessage = AssistantMessage(
+            role: "user",
+            content: trimmed,
+            imageFile: sendImageData.flatMap { saveImageFile($0, mime: sendImageMime) }
+        )
+        assistantMessages.append(userMessage)
         saveAssistantMessages()
         do {
+            let goals = store.sortedGoals()
             let prompt = AssistantPromptBuilder.user(
-                goals: store.sortedGoals(),
+                goals: goals,
                 roadmap: store.roadmap,
                 todos: store.todoGroups().active,
                 profile: userProfile,
-                reports: reportStore.all(),
+                reports: reportStore.recent(limit: 10),
                 history: assistantMessages
             )
-            let raw = try await DeepSeekClient(config: config).complete(
+            let raw = try await llmFactory(config).complete(
                 system: AssistantPromptBuilder.system,
                 user: prompt,
-                imageData: imageData,
-                imageMime: imageMime,
+                imageData: sendImageData,
+                imageMime: sendImageMime,
                 jsonMode: true
             )
-            let parsed = try AssistantParser.parse(raw)
+            let parsed = try AssistantParser.parse(raw, goals: goals, roadmap: store.roadmap)
             var profileUpdated = false
-            if let newProfile = parsed.profile?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !newProfile.isEmpty,
-               newProfile != userProfile.trimmingCharacters(in: .whitespacesAndNewlines) {
-                userProfile = newProfile
-                saveUserProfileFile(newProfile)
-                profileUpdated = true
+            if let rawProfile = parsed.profile?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawProfile.isEmpty {
+                let newProfile = String(rawProfile.prefix(3000))
+                if newProfile != userProfile.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    userProfile = newProfile
+                    saveUserProfileFile(newProfile)
+                    profileUpdated = true
+                }
             }
+            let replyText = parsed.droppedCount > 0
+                ? parsed.reply + "\n\n（有 \(parsed.droppedCount) 条建议格式不完整，未生成卡片）"
+                : parsed.reply
             assistantMessages.append(AssistantMessage(
                 role: "assistant",
-                content: parsed.reply,
+                content: replyText,
                 actions: parsed.actions.isEmpty ? nil : parsed.actions,
                 profileUpdated: profileUpdated ? true : nil
             ))
             saveAssistantMessages()
             return true
         } catch {
-            assistantMessages = before
+            // 定点回滚：只移除本次发送的 user 消息，保留请求在途期间已应用的建议状态
+            assistantMessages.removeAll { $0.id == userMessage.id }
             saveAssistantMessages()
+            if let file = userMessage.imageFile {
+                try? FileManager.default.removeItem(at: imagesDirURL.appendingPathComponent(file))
+            }
             assistantError = Self.describe(error)
             return false
         }
@@ -631,7 +704,7 @@ public final class InspectionCoordinator: ObservableObject {
             assistantError = nil
             saveAssistantMessages()
         } else {
-            assistantError = "无法应用：没找到对应的目标/路线图条目，可能标题已变化"
+            assistantError = "无法应用：条目不存在、同名有歧义，或日期/参数格式不正确"
         }
     }
 
@@ -647,7 +720,7 @@ public final class InspectionCoordinator: ObservableObject {
             }
             assistantMessages[index].actions = actions
         }
-        assistantError = result.failedCount > 0 ? "\(result.failedCount) 项建议未找到对应条目，未应用" : nil
+        assistantError = result.failedCount > 0 ? "\(result.failedCount) 项建议未应用（条目不存在/有歧义或参数格式不正确）" : nil
         saveAssistantMessages()
     }
 
@@ -660,9 +733,11 @@ public final class InspectionCoordinator: ObservableObject {
     }
 
     public func clearAssistantChat() {
+        guard !isAssistantResponding else { return }
         assistantMessages = []
         assistantError = nil
         saveAssistantMessages()
+        cleanupOrphanImages()
     }
 
     private func saveUserProfileFile(_ text: String) {
@@ -684,19 +759,40 @@ public final class InspectionCoordinator: ObservableObject {
         saveUserProfileFile(trimmed)
     }
 
-    private func findGoalID(_ title: String?) -> UUID? {
+    private func findGoalID(preferredID: UUID? = nil, title: String?, exactOnly: Bool = false) -> UUID? {
+        if let preferredID, store.goals.contains(where: { $0.id == preferredID }) {
+            return preferredID
+        }
         guard let title else { return nil }
-        let goals = store.sortedGoals()
-        guard let idx = TitleMatch.index(of: title, in: goals.map(\.title)) else { return nil }
-        return goals[idx].id
+        let titles = store.goals.map(\.title)
+        let idx = exactOnly ? TitleMatch.exactIndex(of: title, in: titles) : TitleMatch.index(of: title, in: titles)
+        return idx.map { store.goals[$0].id }
     }
 
-    private func findRoadmapItem(stage: String?, item: String?) -> (stageID: UUID, itemID: UUID)? {
-        guard let stage, let item, let roadmap = store.roadmap else { return nil }
+    private func findRoadmapItem(
+        preferredItemID: UUID? = nil,
+        stage: String?,
+        item: String?,
+        exactOnly: Bool = false
+    ) -> (stageID: UUID, itemID: UUID)? {
+        guard let roadmap = store.roadmap else { return nil }
+        if let preferredItemID {
+            for st in roadmap.stages {
+                if st.items.contains(where: { $0.id == preferredItemID }) {
+                    return (st.id, preferredItemID)
+                }
+            }
+        }
+        guard let stage, let item else { return nil }
         let stageTitles = roadmap.stages.map(\.title)
-        guard let si = TitleMatch.index(of: stage, in: stageTitles) else { return nil }
+        guard let si = exactOnly
+            ? TitleMatch.exactIndex(of: stage, in: stageTitles)
+            : TitleMatch.index(of: stage, in: stageTitles) else { return nil }
         let target = roadmap.stages[si]
-        guard let ii = TitleMatch.index(of: item, in: target.items.map(\.title)) else { return nil }
+        let itemTitles = target.items.map(\.title)
+        guard let ii = exactOnly
+            ? TitleMatch.exactIndex(of: item, in: itemTitles)
+            : TitleMatch.index(of: item, in: itemTitles) else { return nil }
         return (target.id, target.items[ii].id)
     }
 
@@ -713,35 +809,63 @@ public final class InspectionCoordinator: ObservableObject {
     private func applyToStore(_ action: AssistantAction) -> Bool {
         switch action.kind {
         case "set_goal_progress":
-            guard let id = findGoalID(action.goal), let progress = action.progress else { return false }
-            store.setGoalProgress(id: id, progress: progress)
-            return true
+            guard let id = findGoalID(preferredID: action.goalID, title: action.goal),
+                  let progress = action.progress, progress.isFinite else { return false }
+            return store.setGoalProgress(id: id, progress: progress)
         case "set_goal_deadline":
-            guard let id = findGoalID(action.goal) else { return false }
-            store.setGoalDeadline(id: id, deadline: ImportMerger.parseDeadline(action.deadline))
+            guard let id = findGoalID(preferredID: action.goalID, title: action.goal) else { return false }
+            if let rawDeadline = action.deadline {
+                // 非空字符串解析失败绝不当作“清空截止日期”
+                guard let date = ImportMerger.parseDeadline(rawDeadline) else { return false }
+                store.setGoalDeadline(id: id, deadline: date)
+            } else {
+                store.setGoalDeadline(id: id, deadline: nil)
+            }
             return true
         case "add_goal":
             guard let title = action.title ?? action.goal, !title.isEmpty else { return false }
+            if store.goals.contains(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(title) }) {
+                return true
+            }
             store.addGoal(title: title, deadline: ImportMerger.parseDeadline(action.deadline))
             return true
         case "delete_goal":
-            guard let id = findGoalID(action.goal) else { return false }
+            guard let id = findGoalID(preferredID: action.goalID, title: action.goal, exactOnly: true) else { return false }
             store.deleteGoal(id: id)
             return true
         case "set_item_done":
-            guard let ids = findRoadmapItem(stage: action.stage, item: action.item) else { return false }
-            store.setRoadmapItemDone(id: ids.itemID, done: action.done ?? true)
-            return true
+            guard let ids = findRoadmapItem(
+                preferredItemID: action.itemID,
+                stage: action.stage,
+                item: action.item
+            ), let done = action.done else { return false }
+            return store.setRoadmapItemDone(id: ids.itemID, done: done)
         case "set_item_note":
-            guard let ids = findRoadmapItem(stage: action.stage, item: action.item), let note = action.note else { return false }
+            guard let ids = findRoadmapItem(
+                preferredItemID: action.itemID,
+                stage: action.stage,
+                item: action.item
+            ), let note = action.note else { return false }
             store.setRoadmapItemNote(id: ids.itemID, note: note)
             return true
         case "add_item":
-            guard let stage = action.stage, let item = action.item, !item.isEmpty else { return false }
-            store.addRoadmapItem(stageTitle: stage, title: item, note: action.note)
+            guard let stage = action.stage, let item = action.item, !item.isEmpty,
+                  let roadmap = store.roadmap else { return false }
+            // 只放进已存在的阶段（规范化精确匹配），绝不因简称没匹配上而凭空新建顶层阶段
+            guard let si = TitleMatch.exactIndex(of: stage, in: roadmap.stages.map(\.title)) else { return false }
+            let targetStage = roadmap.stages[si]
+            if targetStage.items.contains(where: { TitleMatch.normalize($0.title) == TitleMatch.normalize(item) }) {
+                return true
+            }
+            store.addRoadmapItem(stageTitle: targetStage.title, title: item, note: action.note)
             return true
         case "delete_item":
-            guard let ids = findRoadmapItem(stage: action.stage, item: action.item) else { return false }
+            guard let ids = findRoadmapItem(
+                preferredItemID: action.itemID,
+                stage: action.stage,
+                item: action.item,
+                exactOnly: true
+            ) else { return false }
             store.deleteRoadmapItem(id: ids.itemID)
             return true
         default:
